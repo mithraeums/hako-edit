@@ -18,7 +18,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 				
 /*** includes ***/
-#define HAKE_VERSION "0.2.1"
+#define HAKE_VERSION "0.2.2"
 
 /* POSIX + BSD names (popen, strdup, getline, st_mtim ...) under a strict -std=c99 */
 #if !defined(_WIN32)
@@ -567,6 +567,7 @@ struct editorConfig {
 
 	int auto_indent;
 	int smart_indent;
+	int auto_pairs;           /* rc auto_pairs=1: ( [ { and quotes close themselves */
 	int scroll_speed;
 
 	char *config_path;
@@ -808,7 +809,12 @@ static const char *const C_HL_keywords[] = {
 	"void|", "short|", "size_t|", "ssize_t|", "uint8_t|", "uint16_t|",
 	"uint32_t|", "uint64_t|", "int8_t|", "int16_t|", "int32_t|", "int64_t|",
 	"bool|", "_Bool|", "const|", "volatile|", "FILE|", "off_t|", "pid_t|",
-	"NULL!", "EOF!", "true!", "false!", NULL
+	"NULL!", "EOF!", "true!", "false!",
+	"printf~", "fprintf~", "sprintf~", "snprintf~", "puts~", "putchar~", "getchar~",
+	"malloc~", "calloc~", "realloc~", "free~", "memcpy~", "memmove~", "memset~", "memcmp~",
+	"strlen~", "strcmp~", "strncmp~", "strcpy~", "strncpy~", "strcat~", "strchr~", "strrchr~",
+	"strstr~", "strdup~", "exit~", "abort~", "atoi~", "atol~", "strtol~", "fopen~", "fclose~",
+	"fread~", "fwrite~", "fgets~", "fputs~", "fflush~", "perror~", "assert~", NULL
 };
 
 static const char *const CPP_HL_extensions[] = {".cpp", ".hpp", ".cc", ".cxx", ".hh", ".C", ".h++", NULL};
@@ -823,7 +829,10 @@ static const char *const CPP_HL_keywords[] = {
 	"int|", "long|", "double|", "float|", "char|", "bool|", "void|", "unsigned|",
 	"signed|", "short|", "auto|", "const|", "size_t|", "std|", "string|", "vector|",
 	"map|", "set|", "unique_ptr|", "shared_ptr|",
-	"true!", "false!", "nullptr!", "NULL!", NULL
+	"true!", "false!", "nullptr!", "NULL!",
+	"cout~", "cin~", "cerr~", "endl~", "printf~", "malloc~", "free~", "memcpy~", "strlen~",
+	"move~", "forward~", "swap~", "sort~", "find~", "make_unique~", "make_shared~",
+	"make_pair~", "begin~", "end~", "assert~", NULL
 };
 
 static const char *const PY_HL_extensions[] = {".py", ".pyw", ".pyi", NULL};
@@ -835,7 +844,12 @@ static const char *const PY_HL_keywords[] = {
 	"match", "case",
 	"int|", "float|", "str|", "bool|", "list|", "dict|", "set|", "tuple|",
 	"bytes|", "object|", "self|", "cls|",
-	"None!", "True!", "False!", NULL
+	"None!", "True!", "False!",
+	"print~", "len~", "range~", "open~", "type~", "super~", "isinstance~", "issubclass~",
+	"enumerate~", "zip~", "map~", "filter~", "sorted~", "reversed~", "sum~", "min~", "max~",
+	"abs~", "round~", "input~", "repr~", "iter~", "next~", "any~", "all~", "hasattr~",
+	"getattr~", "setattr~", "delattr~", "format~", "id~", "hash~", "vars~", "dir~",
+	"callable~", "divmod~", "pow~", "chr~", "ord~", "hex~", "bin~", "oct~", NULL
 };
 
 static const char *const JS_HL_extensions[] = {".js", ".jsx", ".mjs", ".cjs", NULL};
@@ -845,7 +859,10 @@ static const char *const JS_HL_keywords[] = {
 	"var", "let", "const", "class", "extends", "new", "this", "super",
 	"async", "await", "yield", "typeof", "instanceof", "in", "of", "delete",
 	"import", "export", "from", "static", "get", "set", "void",
-	"true!", "false!", "null!", "undefined!", "NaN!", "Infinity!", NULL
+	"true!", "false!", "null!", "undefined!", "NaN!", "Infinity!",
+	"console~", "document~", "window~", "Math~", "JSON~", "Object~", "Array~", "Promise~",
+	"parseInt~", "parseFloat~", "isNaN~", "fetch~", "setTimeout~", "setInterval~",
+	"clearTimeout~", "clearInterval~", "require~", NULL
 };
 
 static const char *const TS_HL_extensions[] = {".ts", ".tsx", ".mts", ".cts", NULL};
@@ -858,7 +875,10 @@ static const char *const TS_HL_keywords[] = {
 	"interface", "type", "enum", "namespace", "module", "declare",
 	"abstract", "implements", "private", "protected", "public", "readonly", "static",
 	"string|", "number|", "boolean|", "any|", "void|", "never|", "unknown|", "object|",
-	"true!", "false!", "null!", "undefined!", NULL
+	"true!", "false!", "null!", "undefined!",
+	"console~", "document~", "window~", "Math~", "JSON~", "Object~", "Array~", "Promise~",
+	"parseInt~", "parseFloat~", "isNaN~", "fetch~", "setTimeout~", "setInterval~",
+	"clearTimeout~", "clearInterval~", "require~", NULL
 };
 
 static const char *const JAVA_HL_extensions[] = {".java", NULL};
@@ -870,7 +890,10 @@ static const char *const JAVA_HL_keywords[] = {
 	"break", "continue", "return", "try", "catch", "finally", "throw", "throws",
 	"new", "this", "super", "instanceof",
 	"void|", "boolean|", "byte|", "char|", "short|", "int|", "long|",
-	"float|", "double|", "String|", "true!", "false!", "null!", NULL
+	"float|", "double|", "String|", "true!", "false!", "null!",
+	"System~", "Math~", "Integer~", "Long~", "Double~", "Boolean~", "Character~", "List~",
+	"ArrayList~", "Map~", "HashMap~", "Set~", "HashSet~", "Arrays~", "Collections~",
+	"Objects~", "Optional~", "println~", "printf~", "parseInt~", "valueOf~", NULL
 };
 
 static const char *const GO_HL_extensions[] = {".go", NULL};
@@ -881,7 +904,9 @@ static const char *const GO_HL_keywords[] = {
 	"go", "select", "fallthrough",
 	"int|", "int8|", "int16|", "int32|", "int64|", "uint|", "uint8|",
 	"uint16|", "uint32|", "uint64|", "uintptr|", "float32|", "float64|", "bool|",
-	"string|", "byte|", "rune|", "error|", "any|", "true!", "false!", "nil!", "iota!", NULL
+	"string|", "byte|", "rune|", "error|", "any|", "true!", "false!", "nil!", "iota!",
+	"append~", "cap~", "clear~", "close~", "complex~", "copy~", "delete~", "imag~", "len~",
+	"make~", "max~", "min~", "new~", "panic~", "print~", "println~", "real~", "recover~", NULL
 };
 
 static const char *const RUST_HL_extensions[] = {".rs", NULL};
@@ -938,7 +963,10 @@ static const char *const KOTLIN_HL_keywords[] = {
 	"try", "catch", "finally", "throw", "public", "private", "protected",
 	"internal", "open", "final", "abstract", "data", "sealed", "companion", "in", "is", "as",
 	"Int|", "Long|", "Double|", "Float|", "Boolean|", "String|", "Char|",
-	"Byte|", "Short|", "Any|", "Unit|", "Nothing|", "true!", "false!", "null!", NULL
+	"Byte|", "Short|", "Any|", "Unit|", "Nothing|", "true!", "false!", "null!",
+	"println~", "print~", "listOf~", "mutableListOf~", "mapOf~", "mutableMapOf~", "setOf~",
+	"arrayOf~", "require~", "check~", "error~", "TODO~", "let~", "run~", "apply~", "also~",
+	"with~", "repeat~", "lazy~", NULL
 };
 
 static const char *const CS_HL_extensions[] = {".cs", NULL};
@@ -950,7 +978,10 @@ static const char *const CS_HL_keywords[] = {
 	"base", "virtual", "override", "abstract", "sealed", "async", "await", "var",
 	"void|", "bool|", "byte|", "char|", "decimal|", "double|", "float|", "int|",
 	"long|", "object|", "sbyte|", "short|", "string|", "uint|", "ulong|",
-	"ushort|", "true!", "false!", "null!", NULL
+	"ushort|", "true!", "false!", "null!",
+	"Console~", "WriteLine~", "Write~", "ReadLine~", "Math~", "List~", "Dictionary~",
+	"HashSet~", "String~", "Convert~", "Task~", "Where~", "Select~", "OrderBy~", "ToList~",
+	"First~", "Any~", "Count~", NULL
 };
 
 static const char *const SCALA_HL_extensions[] = {".scala", ".sc", NULL};
@@ -1268,6 +1299,7 @@ static int hkKeyword(const struct editorSyntax *syn, const char *s, int len) {
 		int cls = HL_KEYWORD1;
 		if (kl > 1 && k[kl - 1] == '|') { kl--; cls = HL_KEYWORD2; }
 		else if (kl > 1 && k[kl - 1] == '!') { kl--; cls = HL_CONSTANT; }
+		else if (kl > 1 && k[kl - 1] == '~') { kl--; cls = HL_BUILTIN; }   /* the library's names: print, len, printf */
 		if (kl != len) continue;
 		if (nocase ? strncasecmp(k, s, len) == 0 : (k[0] == s[0] && strncmp(k, s, len) == 0)) return cls;
 	}
@@ -2796,7 +2828,7 @@ Color editorSyntaxToRGB(int hl) {
 	switch (hl) {
 	case HL_COMMENT: case HL_MLCOMMENT: case HL_DELIM:     return t->comment;
 	case HL_KEYWORD1: case HL_TAG: case HL_MARKER:         return t->keyword1;
-	case HL_KEYWORD2: case HL_TYPE: case HL_LABEL: case HL_PREPROCESSOR:
+	case HL_KEYWORD2: case HL_TYPE: case HL_LABEL: case HL_PREPROCESSOR: case HL_BUILTIN:
 	case HL_VARIABLE: case HL_ATTRNAME: case HL_KEY: case HL_QUOTE: return t->keyword2;
 	case HL_STRING: case HL_CHAR: case HL_CODE: case HL_DIFF_ADD: return t->string;
 	case HL_NUMBER: case HL_CONSTANT: case HL_ESCAPE:     return t->number;
@@ -3779,6 +3811,42 @@ void editorInsertChar(int c) {
 	}
 	editorRowInsertChar(&pane->row[pane->cy], pane->cx, c);
 	pane->cx++;
+}
+
+/* auto_pairs=1 (issue #18, the auto-pairs way): an opener types its closer too, the
+   cursor between; a closer or quote already next is stepped over; a quote inside a
+   word or after a backslash stays one (don't, \"). A paste never pairs. 1 = handled. */
+static int hkPairInsert(int c) {
+	editorPane *p = E.active_pane;
+	if (!E.auto_pairs || E.is_pasting || !p || p->type != PANE_EDITOR) return 0;
+	erow *row = p->cy < p->numrows ? &p->row[p->cy] : NULL;
+	int next = row && p->cx < row->size ? (unsigned char)row->chars[p->cx] : 0;
+	int prev = row && p->cx > 0 ? (unsigned char)row->chars[p->cx - 1] : 0;
+	int quote = c == '"' || c == '\'' || c == '`';
+	int close = c == '(' ? ')' : c == '[' ? ']' : c == '{' ? '}' : quote ? c : 0;
+	if ((quote || c == ')' || c == ']' || c == '}') && next == c) { p->cx++; return 1; }
+	if (!close) return 0;
+	if (next && !isspace(next) && !strchr(")]}", next)) return 0;    /* before a word: only the one */
+	if (quote && (isalnum(prev) || prev == '_' || prev == '\\' || prev >= 0x80)) return 0;
+	editorInsertChar(c);
+	editorInsertChar(close);
+	p->cx--;
+	return 1;
+}
+
+/* Backspace between an empty pair takes both. 1 = handled. */
+static int hkPairDelete(void) {
+	editorPane *p = E.active_pane;
+	if (!E.auto_pairs || !p || p->type != PANE_EDITOR || p->cy >= p->numrows) return 0;
+	erow *row = &p->row[p->cy];
+	if (p->cx < 1 || p->cx >= row->size) return 0;
+	char a = row->chars[p->cx - 1], b = row->chars[p->cx];
+	if (!((a == '(' && b == ')') || (a == '[' && b == ']') || (a == '{' && b == '}')
+	      || ((a == '"' || a == '\'' || a == '`') && b == a))) return 0;
+	p->cx++;
+	editorDelChar();
+	editorDelChar();
+	return 1;
 }
 
 void editorDelChar() {
@@ -4937,6 +5005,9 @@ int editorReadKey() {
 			winch_received = 0;
 			editorUpdateWindowSize();
 			editorResizePanes();
+			/* a signal with the size unchanged asks for a repaint too (a terminal's
+			   palette changed under drawn cells); resize only flags real changes */
+			E.full_redraw_pending = 1;
 			return CTRL_KEY('l');
 		}
 #endif
@@ -6024,8 +6095,8 @@ static void hkReplayInsert(void) {
 	for (int i = 0; i < E.hk.last_insert_len; i++) {
 		char c = E.hk.last_insert[i];
 		if (c == '\n') editorInsertNewLine();
-		else if (c == 0x08) editorDelChar();
-		else editorInsertChar((unsigned char)c);
+		else if (c == 0x08) { if (!hkPairDelete()) editorDelChar(); }
+		else if (!hkPairInsert((unsigned char)c)) editorInsertChar((unsigned char)c);
 	}
 }
 
@@ -6405,14 +6476,14 @@ static void hkTypeKey(editorPane *p, int c) {
 	if (E.mode == MODE_VISUAL) hkMarkSet(p, 0);   /* typing ends the region */
 	editorSaveState();
 	if (c == '\r') editorInsertNewLine();
-	else if (c == BACKSPACE || c == CTRL_KEY('h')) editorDelChar();
+	else if (c == BACKSPACE || c == CTRL_KEY('h')) { if (!hkPairDelete()) editorDelChar(); }
 	else if (c == DEL_KEY || c == CTRL_KEY('d')) {
 		if (p->cy < p->numrows && (p->cx < p->row[p->cy].size || p->cy + 1 < p->numrows)) {
 			editorMoveCursor(ARROW_RIGHT);
 			editorDelChar();
 		}
 	}
-	else editorInsertChar(c);
+	else if (!hkPairInsert(c)) editorInsertChar(c);
 }
 
 static void hkPage(editorPane *p, int dir) {
@@ -7783,7 +7854,7 @@ void editorProcessKeyPress() {
 				last_undo_time = now;
 			}
 			if (c == DEL_KEY) editorMoveCursor(ARROW_RIGHT);
-			editorDelChar();
+			if (c == DEL_KEY || !hkPairDelete()) editorDelChar();
 			hkRecordBackspace();
 			break;
 
@@ -7812,7 +7883,7 @@ void editorProcessKeyPress() {
 				editorSaveState();
 				last_undo_time = now;
 			}
-			editorInsertChar(c);
+			if (!hkPairInsert(c)) editorInsertChar(c);
 			hkRecordChar(c);
 			break;
 		}
@@ -11151,6 +11222,7 @@ static int hkApplyKey(const char *key, const char *val) {
 	else if (strcmp(key, "max_undo_levels") == 0) E.max_undo_levels = n > 0 ? n : 100;
 	else if (strcmp(key, "mouse") == 0 || strcmp(key, "mouse_enabled") == 0) E.mouse_enabled = n;
 	else if (strcmp(key, "auto_indent") == 0) E.auto_indent = n;
+	else if (strcmp(key, "auto_pairs") == 0 || strcmp(key, "auto_close_pairs") == 0) E.auto_pairs = n;
 	else if (strcmp(key, "smart_indent") == 0) E.smart_indent = n;
 	else if (strcmp(key, "scroll_speed") == 0) E.scroll_speed = n >= 1 ? n : 3;
 	else if (strcmp(key, "explorer_width") == 0) E.explorer_width = n < 10 ? 25 : n > 60 ? 60 : n;

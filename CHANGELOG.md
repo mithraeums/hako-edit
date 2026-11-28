@@ -3,13 +3,16 @@
 All notable changes to hako-edit (binary: `hake`). Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 This project follows semver (`v0.x.y` is pre-1.0; expect breaking changes between minor versions).
 
-## [Unreleased]
+## [v0.2.2] - 2026-11-24
 
 ### added
 - the plan's usage in the Rei pane's header (`5h 31%`), right-aligned, when hako's bar shows it (`:usage bar`, or `usage_bar=1`); it follows each reply with no flash of the status line
+- `auto_pairs=1`: ( [ { and quotes close themselves, a closer already next is stepped over, backspace between an empty pair takes both; a quote inside a word or after a backslash stays one, a paste never pairs; off by default (issue #18)
 
 ### fixed
 - no cursor at all on start in iSh until `i` then esc: hake set the cursor's shape only on a mode change, and iSh's default draws none; it is set as hake takes the screen now
+- the standard library's names (`print`, `len`, `printf`, `console`, `append` ...) had no color in Python, C, C++, Go, Java, Kotlin, JavaScript, TypeScript or C#; they take the theme's type color now (issue #16)
+- a SIGWINCH with the size unchanged did not repaint, so cells already drawn kept a terminal's old palette after it changed; it repaints the whole screen now (issue #17)
 
 ## [v0.2.1] - 2026-11-19
 
