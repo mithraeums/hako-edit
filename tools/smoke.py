@@ -110,6 +110,9 @@ def main():
     check(read("a.txt") == "hello world\n", "save writes the buffer", r)
     r.keys("ddu"); r.pump(0.3)
     check("hello world" in r.text(), "undo restores a deleted line", r)
+    c0 = getattr(r, "clears", 0)                        # issue #17: the same size, a SIGWINCH all the same
+    os.kill(r.pid, signal.SIGWINCH); r.pump(0.6)
+    check(getattr(r, "clears", 0) > c0, "a SIGWINCH with the size unchanged repaints the whole screen (a palette change)", r)
     r.cmd("w")
 
     print("2  on-disk changes")
@@ -176,6 +179,22 @@ def main():
     r.cmd("q")
     st = r.exit_status()
     check(st is not None and os.WIFEXITED(st) and os.WEXITSTATUS(st) == 0, ":q exits 0")
+
+    print("6  auto_pairs (issue #18)")
+    rc = os.path.join(HOME, ".hakorc")
+    open(rc, "a").write("auto_pairs=1\nauto_indent=0\n")
+    r = Run("p.txt"); r.wait_for('"p.txt"', 10); r.pump(0.3)
+    r.keys('ifoo(bar\x1b'); r.keys('A "x" don\'t [\x7f a\x1b'); r.cmd("w")   # ( closed itself; esc, A goes past it
+    check(read("p.txt") == 'foo(bar) "x" don\'t  a\n',
+          "( and quotes close themselves, a typed closer steps over, don't stays, backspace takes an empty pair %r" % read("p.txt"), r)
+    r.keys("o{\x1b"); r.keys("."); r.cmd("w")
+    check(read("p.txt").splitlines()[1:] == ["{}", "{}"], ". repeats a paired insert the same way %r" % read("p.txt"), r)
+    r.cmd("q")
+    open(rc, "w").write("show_splash=0\n")
+    r = Run("q.txt"); r.wait_for('"q.txt"', 10); r.pump(0.3)
+    r.keys("i(x\x1b"); r.cmd("w")
+    check(read("q.txt") == "(x\n", "off by default: ( is one character", r)
+    r.cmd("q")
 
     reports = [p for p in glob.glob(SANLOG + "*") if os.path.getsize(p)]
     for p in reports:

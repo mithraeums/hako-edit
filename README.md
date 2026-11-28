@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/mithraeums/hako-edit/releases"><img src="https://img.shields.io/badge/version-v0.2.2-ece7da?style=flat-square&labelColor=14130f" alt="v0.2.1"/></a>
+  <a href="https://github.com/mithraeums/hako-edit/releases"><img src="https://img.shields.io/badge/version-v0.2.2-ece7da?style=flat-square&labelColor=14130f" alt="v0.2.2"/></a>
   <img src="https://img.shields.io/badge/license-GPL--3.0-ece7da?style=flat-square&labelColor=14130f" alt="GPL-3.0"/>
   <img src="https://img.shields.io/badge/C99-single%20file-ece7da?style=flat-square&labelColor=14130f" alt="C99 single file"/>
   <img src="https://img.shields.io/badge/themes-19-ece7da?style=flat-square&labelColor=14130f" alt="19 themes"/>
@@ -321,6 +321,7 @@ status_line=1            # 0 never, 1 with more than one pane, 2 always
 word_wrap=1
 tab_stop=8
 mouse=1
+auto_pairs=1             # ( [ { and quotes close themselves (off by default)
 build_cmd=make           # :build; test_cmd, run_cmd too
 console_sandbox=1        # :console in a sandbox
 
@@ -354,7 +355,10 @@ hake colors 45 file types (`hake --hl-dump <file>` shows what it sees):
 
 ### Latest: v0.2.2
 - **The plan's usage in Rei's header.** `5h 31%` at the right when hako's bar shows it (`:usage bar`), following each reply.
+- **The library's names in color.** `print`, `len`, `printf`, `console`, `append` and the rest, in nine languages.
+- **`auto_pairs=1`** closes ( [ { and quotes as you type (off by default).
 - The cursor shows from the start in iSh.
+- A SIGWINCH repaints the whole screen, so a terminal's palette change shows at once.
 
 Earlier versions, and the full detail → [CHANGELOG.md](./CHANGELOG.md).
 

@@ -2,7 +2,7 @@
 """Pins the syntax highlighting: runs `hake --hl-dump` over the samples in
 tools/hl/ and checks the class of chosen pieces of text. One letter per byte:
 . plain  c comment  k keyword  t type  s string  e escape  n number/constant
-p preproc  v variable  y key  g tag  a attribute  L label  o operator  b bracket
+p preproc  f builtin  v variable  y key  g tag  a attribute  L label  o operator  b bracket
 h heading  B strong  I emphasis  X both  ~ strike  x code  l link  u url
 m list marker  q quote  d done task  - delimiter  + added  ! removed
 usage: tools/hl-test.py ./hake"""
@@ -31,6 +31,10 @@ CASES = [
     ("sample.rs", "#[derive(Debug)]", "p"), ("sample.rs", "'a", "L"), ("sample.rs", "'x'", "s"),
     ("sample.rs", "println!", "p"), ("sample.rs", "/* outer /* nested */ still */", "c"), ("sample.rs", "3u32", "n"),
     ("sample.go", "over lines`", "s"), ("sample.go", "0b1010", "n"),
+    # issue #16: the library's names (print, len, printf) had no color in any language
+    ("sample.py", "print", "f"), ("sample.py", "len(", "fffb"), ("sample.py", "my_len", "......"),
+    ("sample.go", "len(xs)", "fffb..b"), ("sample.go", "cap", "f"), ("sample.c", "printf", "f"), ("sample.c", "free", "f"),
+    ("sample.js", "console", "f"), ("sample.js", "parseInt", "f"),
     ("sample.js", "c`", "s"), ("sample.js", "10n", "n"), ("sample.js", "// c", "c"),
     ("sample.json", "\"key\"", "y"), ("sample.json", "\"value\"", "s"), ("sample.json", "1.5e3", "n"), ("sample.json", "null", "n"),
     ("sample.yaml", "name", "y"), ("sample.yaml", "it's plain", "."), ("sample.yaml", "&a", "L"), ("sample.yaml", "yes", "n"),
