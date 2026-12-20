@@ -35,6 +35,10 @@ BIN      = hake
 ifeq ($(OS),Windows_NT)
     PLATFORM = windows
     BIN     := hake.exe
+    # -static: MinGW's gcc links pthreads from libwinpthread-1.dll, which stock
+    # Windows lacks (12-10: every release hake.exe died on it, unseen by CI,
+    # whose PATH has Git's copy). tools/win-dlls.sh checks what it imports.
+    LDLIBS  += -static
 else
     UNAME_S := $(shell uname -s)
     ifeq ($(UNAME_S),Darwin)
@@ -59,7 +63,7 @@ else
 TARGETS = $(BIN)
 endif
 
-.PHONY: all bundle clean icons install uninstall smoke conformance test themes themes-check
+.PHONY: all bundle clean icons install uninstall smoke test themes-check apart-test spawn-test
 all: $(TARGETS)
 
 # The pair, when you actually want both from this directory.
@@ -135,17 +139,28 @@ clean:
 	rm -f hake hake.exe hako hake.rc hake.res .hake.r hake_asan
 	rm -rf hake_asan.dSYM
 
-# Every check this repo has. conformance needs a built ../hako-code/hako.
-test: smoke themes-check
-	@if [ -x ../hako-code/hako ]; then $(MAKE) --no-print-directory conformance; \
-	else echo "conformance: skipped (build ../hako-code first)"; fi
+# Every check this repo has, on this repo alone. The --pipe wire hake reads is
+# checked in hako-code, which serves it (make test-pipe there).
+test: smoke spawn-test themes-check apart-test
 
-# The suite's one theme list lives in hake.c; tools/themes.py writes the agent's
-# and the studio's copies. `make themes` regenerates them, `themes-check` fails on drift.
-themes:
-	python3 tools/themes.py
+# The suite's one theme list lives in hake.c. hako-code and hako-studio each take
+# their copy on their own (`make themes` there runs tools/themes.py), so nothing
+# here writes into them: `themes-check` says which copy differs and passes, and
+# fails only if hake.c's table cannot be read.
 themes-check:
-	python3 tools/themes.py --check
+	python3 tools/themes.py --note
+
+# the code pane's agent and the runner's shell line, started for real (Windows CI
+# runs it too: on Windows neither had ever started). A stand-in hako, no terminal
+SPAWN_DIR ?= $(or $(TMPDIR),/tmp)/hake-spawn
+spawn-test:
+	@mkdir -p "$(SPAWN_DIR)"
+	$(CC) -O1 -Wall -Wextra -Dmain=hake_main tools/spawn-test.c -o "$(SPAWN_DIR)/spawn-test" $(LDLIBS)
+	"$(SPAWN_DIR)/spawn-test"
+
+# a change here is not a change, or a failure, in hako-code or hako-studio
+apart-test:
+	@sh tools/apart-test.sh
 
 # pty smoke test of the editor under ASan+UBSan (needs python3 + pyte): saving, panes,
 # the rc, nano/emacs keys, the console, the Rei menu; then the highlighting (hl-test)
@@ -159,10 +174,6 @@ smoke:
 	python3 tools/close-pane.py ./hake_asan
 	python3 tools/modes.py ./hake_asan
 	python3 tools/hl-test.py ./hake_asan
-
-# the --pipe contract against a built ../hako-code/hako (no model)
-conformance:
-	python3 tools/pipe-conformance.py
 
 # ---------- install / uninstall ----------
 PREFIX ?=

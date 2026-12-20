@@ -4,8 +4,15 @@ this writes the agent's copy (the THEMES block in ../hako-code/hako.c — inside
 the file, because the studio's build fetches hako.c alone) and the studio's (the
 THEMES block in ../hako-studio/index.html) from it.
 
+Each repo takes its copy on its own, so a theme change here is not a change, or
+a failure, there until that repo takes it (`make themes` in hako-code or
+hako-studio runs this with its own name):
+
+    python3 tools/themes.py agent     write hako-code's copy
+    python3 tools/themes.py studio    write hako-studio's copy
     python3 tools/themes.py           write both
-    python3 tools/themes.py --check   exit 1 if either copy has drifted
+    python3 tools/themes.py --note    say which copies differ; never fails, never writes
+    python3 tools/themes.py --check   exit 1 if a copy differs
 
 The editor has 12 colours per theme, painted on its own background. The agent
 prints onto the TERMINAL's background and needs 9 text colours; the studio
@@ -111,22 +118,32 @@ def studio_splice(html, block):
     return html[:a] + block + html[b:]
 
 def main():
-    check = "--check" in sys.argv
+    args = sys.argv[1:]
+    check, note = "--check" in args, "--note" in args
+    names = [a for a in args if not a.startswith("--")]
+    if any(n not in ("agent", "studio") for n in names):
+        sys.exit("usage: themes.py [--note | --check] [agent] [studio]")
+    pick = names or ["agent", "studio"]
     themes = read_themes()
-    want_agent = agent_text(themes)
     drift = []
-    if os.path.exists(AGENT):
+    if "agent" in pick and os.path.exists(AGENT):
         src = open(AGENT).read()
-        new = agent_splice(src, want_agent)
+        new = agent_splice(src, agent_text(themes))
         if new != src:
             drift.append(AGENT)
-            if not check: open(AGENT, "w").write(new)
-    if os.path.exists(STUDIO):
+            if not check and not note: open(AGENT, "w").write(new)
+    if "studio" in pick and os.path.exists(STUDIO):
         html = open(STUDIO).read()
         new = studio_splice(html, studio_text(themes))
         if new != html:
             drift.append(STUDIO)
-            if not check: open(STUDIO, "w").write(new)
+            if not check and not note: open(STUDIO, "w").write(new)
+    if note:
+        for d in drift:
+            repo = "hako-code" if d == AGENT else "hako-studio"
+            print("themes: %s's copy differs from hake.c's %d (make themes there takes it; a note, not a failure)" % (repo, len(themes)))
+        if not drift: print("themes: %d in hake.c, copies in step" % len(themes))
+        return
     if check:
         for d in drift: print("themes: out of step with hake.c:", os.path.relpath(d, HERE + "/.."))
         print("themes: %d in hake.c, copies %s" % (len(themes), "DRIFTED" if drift else "in step"))

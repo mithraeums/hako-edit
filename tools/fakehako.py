@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """A stand-in for `hako --pipe`, for tools/smoke.py. Speaks just enough of the
-protocol to put one event on the wire that is longer than 64 KB, which the Rei
+protocol to put one event on the wire that is longer than 64 KB, which the code
 pane's reader used to split in two (the first half parsed with its fields
 missing). Answers every line it is sent with that event and a done."""
 import sys, json
@@ -38,13 +38,24 @@ for line in iter(sys.stdin.readline, ""):
         emit({"type": "message", "role": "ai", "text": "LONG_DONE"})
         emit({"type": "done", "turn": 1})
         continue
-    # the plan's usage after a call: Rei's header shows it when hako's bar does (bar 1), with
-    # no "Rei:" status flash; OFF turns it back off
+    # the plan's usage after a call: the code pane's header shows it when hako's bar does (bar 1),
+    # with no "code:" status flash; OFF turns it back off
     if "USAGE_ON" in line or "USAGE_OFF" in line:
         on = "USAGE_ON" in line
         emit({"type": "limits", "limits": {"main": 0, "head": "5h 31%", "bar": 1 if on else 0, "note": "", "at": 0,
               "windows": [{"name": "5h", "pct": 31, "reset": 0}, {"name": "week", "pct": 5, "reset": 0}]}})
         emit({"type": "message", "role": "ai", "text": "USAGE_SENT_" + ("ON" if on else "OFF")})
+        emit({"type": "done", "turn": 1})
+        continue
+    # code inside edit: ctrl-] brings the selection along with the next prompt, once
+    if "ATTACH_CHECK" in line or "ATTACH_AGAIN" in line:
+        try: text = json.loads(line).get("text", "")
+        except ValueError: text = ""
+        if "ATTACH_CHECK" in line:
+            good = "(from k.c, line 1:)" in text and "```c\nint SELECTED_TEXT = 1;\n```" in text
+            emit({"type": "message", "role": "ai", "text": "ATTACH_OK" if good else "ATTACH_MISSING"})
+        else:
+            emit({"type": "message", "role": "ai", "text": "ATTACH_STAYED" if "(from" in text else "ATTACH_GONE"})
         emit({"type": "done", "turn": 1})
         continue
     if "QUEUED_LINE" in line:
