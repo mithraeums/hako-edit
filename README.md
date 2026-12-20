@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/mithraeums/hako-edit/releases"><img src="https://img.shields.io/badge/version-v0.2.2-ece7da?style=flat-square&labelColor=14130f" alt="v0.2.2"/></a>
+  <a href="https://github.com/mithraeums/hako-edit/releases"><img src="https://img.shields.io/badge/version-v0.2.3-ece7da?style=flat-square&labelColor=14130f" alt="v0.2.3"/></a>
   <img src="https://img.shields.io/badge/license-GPL--3.0-ece7da?style=flat-square&labelColor=14130f" alt="GPL-3.0"/>
   <img src="https://img.shields.io/badge/C99-single%20file-ece7da?style=flat-square&labelColor=14130f" alt="C99 single file"/>
   <img src="https://img.shields.io/badge/themes-19-ece7da?style=flat-square&labelColor=14130f" alt="19 themes"/>
@@ -32,8 +32,8 @@
 </p>
 
 <p align="center">
-  <img src="https://github.com/mithraeums/mithraeums.github.io/blob/main/assets/readme-screenshots/hako-edit/rei.png?raw=true" alt="hake with the Rei pane: rei proposes an edit to main.c, it is allowed, and the open buffer reloads with the new code" width="100%"/><br/>
-  <sub>箱 <b>Rei</b>: <a href="https://github.com/mithraeums/hako-code">hako-code</a> in a split pane, its tools and approvals drawn by the editor</sub>
+  <img src="https://github.com/mithraeums/mithraeums.github.io/blob/main/assets/readme-screenshots/hako-edit/rei.png?raw=true" alt="hake with code beside main.c: code proposes an edit, it is allowed, and the open buffer reloads with the new code" width="100%"/><br/>
+  <sub>箱 <b>code inside edit</b>: <a href="https://github.com/mithraeums/hako-code">hako-code</a> in a split pane, its tools and approvals drawn by the editor</sub>
 </p>
 
 <p align="center">
@@ -53,19 +53,20 @@
 ## Overview
 
 - **Modal Editing**: vim keys by default (normal, insert, visual, visual-line); emacs or nano keys with `--emacs` / `--nano` or `edit.keys=` in the rc
+- **Each mode's own habits**: vim's macros (`qa` … `@a`), `f`/`t` with `;`, `gcc`, `zz`, `>>`; emacs's kill ring (`M-y`), `C-x C-x`, `M-u`, `C-t`, `C-l`, keyboard macros; nano's `M-3`, `M-}`, `^Q`, `M-D`, `M-:` macros. Wherever you come from, the keys you reach for do what you expect
 - **Barebones by default**: one window looks like vim (`~` rows, a ruler on the last line, no status bar, no line numbers); bars and titles appear with a second pane
-- **Full Motion Set**: counts, named registers, text objects (`diw`, `ci"`, `da(`), marks, jumplist, dot-repeat, `:s/` substitution, bracket match
+- **Full Motion Set**: counts, named registers, text objects (`diw`, `ci"`, `da(`), `f`/`t` and `df)`, marks, jumplist, dot-repeat, macros, `:s/` substitution, bracket match
 - **Multi-Pane Support**: Split horizontally and vertically, resize with `Ctrl-W +/-/</>`, jump with `Ctrl-W 1-9`; with more than one pane each gets a title bar (`pane_titles=0` turns it off)
 - **File Explorer**: 箱 Kami - directory navigation, hidden-file toggle, dirs-first sort
-- **AI Assistant**: 箱 Rei - [hako-code](https://github.com/mithraeums/hako-code) in a split pane, over its `--pipe` protocol. Local hako models (`hako-sho` 3B / `hako-koi` 7B) or any of its 14 cloud providers; its tools, approvals, pickers and sessions, rendered by the editor. A file Rei edits reloads in its pane
-- **Skills**: the agent's [Agent Skills](https://agentskills.io): `:skill install owner/repo` from the Rei pane
+- **Code inside edit**: [hako-code](https://github.com/mithraeums/hako-code) in a split pane, over its `--pipe` protocol. `ctrl-]` in any key mode goes there with your selection (or the file and line you are on) and back again. Local hako models (`hako-sho` 3B / `hako-koi` 7B) or any of its 14 cloud providers; its tools, approvals, pickers and sessions, rendered by the editor. A file code edits changes in front of you as it writes, merged with what you are typing elsewhere in it
+- **Skills**: the agent's [Agent Skills](https://agentskills.io): `:skill install owner/repo` from the code pane
 - **Syntax Highlighting**: 45 file types; markdown done properly (headings, emphasis, code spans and fenced blocks in their own language, lists and task boxes, links, quotes, tables, front matter); multi-line strings and comments, escapes and numbers in every language
 - **Undo/Redo**: time-bounded undo blocks, configurable depth
 - **Visual Selection**: character and line modes with yank/delete/change, count feedback
 - **Clipboard**: bracketed paste, system clipboard via `Ctrl-C`/`Ctrl-V`
 - **Fast Search**: incremental with `n`/`N`, all matches highlighted
 - **Console**: `:console` opens a shell line under the runner pane, in the project dir; `console_sandbox=1` runs it under `sandbox-exec` (macOS) or `bwrap` (Linux), writes only to the project and `$TMPDIR`, no network
-- **Runner**: `:build` / `:test` / `:run` stream into a bottom pane while you edit; `]e`/`[e` jump to `file:line` errors; `a` hands the error to Rei. `:!<cmd>` for quick one-shots
+- **Runner**: `:build` / `:test` / `:run` stream into a bottom pane while you edit; `]e`/`[e` jump to `file:line` errors; `a` hands the error to code. `:!<cmd>` for quick one-shots
 - **Line Numbers**: absolute or relative, dynamic width
 - **Mouse Support**: click to position, scroll wheel moves cursor
 - **20 Themes**: `terminal` (the default: your profile's own colors, nothing painted), mithraeum and washi (the suite's own, dark and light), dark, light, gruvbox, nord, dracula, monokai, solarized, tokyonight, catppuccin, onedark, material, everforest, rosepine, github-dark, github-light, ayu, kanagawa - live-preview picker via `:theme` (saved to the rc); your own as `theme.<name>.<slot>=`
@@ -82,8 +83,8 @@ gcc hake.c -o hake -lpthread
 # Or use the Makefile to also embed the executable icon where the OS allows
 make                 # the editor; :install-agent fetches the agent later
 make bundle          # the editor AND the hako agent, from ../hako-code/hako.c
-make NO_AGENT=1      # editor with no agent path at all (Rei pane stays inert)
-make test            # smoke test + the --pipe conformance check + theme sync
+make NO_AGENT=1      # editor with no agent path at all (the code pane stays inert)
+make test            # the pty smoke tests, the spawn test, theme sync
 ```
 
 **Run**
@@ -103,9 +104,14 @@ cp hake /usr/local/bin/hake          # Linux / macOS
 ```sh
 curl -fsSL https://mithraeums.github.io/hake.sh | sh       # the editor
 curl -fsSL https://mithraeums.github.io/install.sh | sh    # the whole suite: editor, agent, engine
+nix profile install github:mithraeums/hako-edit            # with Nix (or nix run)
 ```
 
-Verifies sha256, installs to `/usr/local/bin` if writable else `~/.local/bin`. macOS quarantine xattr stripped post-install. Where there is no release binary (iSh is 32-bit x86) it builds from source. `VERIFY=0` skips the sha check, `PREFIX=/opt` relocates, `SOURCE=1` forces a source build.
+```powershell
+irm https://mithraeums.github.io/hake.ps1 | iex            # Windows, in PowerShell
+```
+
+Verifies sha256, installs to `/usr/local/bin` if writable else `~/.local/bin`. macOS quarantine xattr stripped post-install. Where there is no release binary (iSh is 32-bit x86) it builds from source. `VERIFY=0` skips the sha check, `PREFIX=/opt` relocates, `SOURCE=1` forces a source build. On Windows it puts `hake.exe` in `%USERPROFILE%\.hako\bin`, where hako goes too, and adds that folder to your PATH; the code pane and `:run` work in any Windows console.
 
 ### Executable icon
 
@@ -129,7 +135,7 @@ make
 ```
 
 Notes:
-- AI panel needs `curl` for HTTPS requests; `apk add curl` is required before using Rei.
+- AI panel needs `curl` for HTTPS requests; `apk add curl` is required before using code.
 - Narrow screens auto-stack the AI panel below the editor instead of squeezing horizontally.
 - iSh runs single-threaded under emulation; expect slower stream rendering.
 
@@ -140,7 +146,7 @@ Notes:
 ### Key modes
 
 vim is the default. `hake --emacs` or `hake --nano` for one run, `edit.keys=emacs|nano` in the rc for good.
-every pane, `:` command, the explorer, runner, console and Rei work in all three: nano reaches the `:` line with `^T`, emacs with `M-x`.
+every pane, `:` command, the explorer, runner, console and code work in all three: nano reaches the `:` line with `^T`, emacs with `M-x`.
 
 |nano       |                     |emacs      |                          |
 |-----------|---------------------|-----------|--------------------------|
@@ -154,6 +160,15 @@ every pane, `:` command, the explorer, runner, console and Rei work in all three
 |`^R`       |insert a file        |`C-x C-f` `C-x b`|find file, buffers  |
 |`M-U` `M-E`|undo, redo           |`C-/` `C-g`|undo, cancel              |
 |`^G`       |help                 |`C-x 2 3 o 0 1`|windows               |
+|`^Q` `M-Q` |search back, previous|`C-y` `M-y`|yank, then the kills before it|
+|`M-3`      |comment              |`M-;`      |comment                   |
+|`M-}` `M-{`|indent, unindent (`Tab` with a mark)|`C-x C-x`|point and mark swap|
+|`M-]` `M-D`|matching bracket, word count|`M-u` `M-l` `M-c` `C-t`|word case, transpose|
+|`M-N`      |line numbers         |`C-l` `M-m`|recenter, back to indentation|
+|`M-:` `M-;`|record, play a macro |`C-x (` `C-x )` `C-x e`|keyboard macro    |
+|`^]`       |code, and back       |`C-]`      |code, and back            |
+
+`C-x` shows what can follow it on the message line, the way which-key does.
 
 ### Normal Mode
 
@@ -183,6 +198,15 @@ every pane, `:` command, the explorer, runner, console and Rei work in all three
 |`J`      |Join lines             |
 |`/`      |Search                 |
 |`n,N`    |Next/previous match    |
+|`f,t,F,T`|To (or just before) a character on the line; `;` `,` repeat|
+|`df) ct, yT(`|Delete, change, yank up to a character|
+|`qa`…`q`, `@a`, `@@`|Record a macro, play it (`3@a`), play the last again|
+|`gcc`    |Comment the line (`3gcc`, and again to uncomment)|
+|`>>,<<`  |Indent, unindent       |
+|`~`      |Flip the case          |
+|`zz,zt,zb`|This line to the middle, top, bottom|
+|`Ctrl-D,Ctrl-U`|Half a page down, up|
+|`Ctrl-]` |code, with the file and line; again to come back|
 |`Ctrl-C` |Copy to system clipboard|
 |`Ctrl-V` |Paste from system clipboard|
 |`:w`     |Save                   |
@@ -209,6 +233,10 @@ every pane, `:` command, the explorer, runner, console and Rei work in all three
 |`y`       |Yank selection         |
 |`d,x`     |Delete selection       |
 |`c`       |Change selection       |
+|`o`       |To the other end       |
+|`>,<`     |Indent, unindent the lines|
+|`gc`      |Comment the lines      |
+|`Ctrl-]`  |code, with the selection|
 |`Ctrl-C`  |Copy to system clipboard|
 |`Esc`     |Exit visual mode       |
 
@@ -220,7 +248,7 @@ every pane, `:` command, the explorer, runner, console and Rei work in all three
 |`Ctrl-W v`|Split vertical  |
 |`Ctrl-W w`|Switch pane     |
 |`Ctrl-W 1-9`|Jump to editor pane N|
-|`Ctrl-W r` / `k`|Jump to Rei / Kami|
+|`Ctrl-W r` / `k`|Jump to code / Kami|
 |`Ctrl-W + - < >`|Resize       |
 |`Ctrl-W c`|Close pane (`Ctrl-W !` discards unsaved changes)|
 
@@ -259,11 +287,25 @@ so the compile/fix loop never leaves the editor.
 |`r`        |Rerun                                   |
 |`q`        |Stop if running, close otherwise        |
 
-### AI Assistant (箱 Rei)
+### Code inside edit
+
+`ctrl-]` from a file, in any key mode, opens code beside it and puts you in its input with what
+you selected (vim visual, an emacs or nano region), or with the file and line you are on. Its name
+shows over the input, and it goes with your next message, once; backspace on an empty line drops
+it. `ctrl-]` again goes back to the file.
+
+Open the files code is working on and watch them change as it writes. Each change is merged into
+the buffer line by line, so what you are typing elsewhere in the same file stays, and your cursor
+and view stay on the text they were on. The rows code wrote are marked in the gutter until you
+edit them (`]c` and `[c` hop between them in vim), and one `u` takes code's change back. Where
+code and you changed the same lines, yours are kept and the message line says so: `:e!` takes
+code's file, `:w!` keeps yours.
 
 |Key        |Action                              |
 |-----------|------------------------------------|
-|`:ai`      |Toggle AI panel                     |
+|`Ctrl-]`   |Into code from a file, and back     |
+|`]c` `[c`  |Next, previous of code's changes (vim)|
+|`:code`    |Toggle the pane (`:ai` and `:rei` still work)|
 |`i`        |Enter prompt mode                   |
 |`Enter`    |In INSERT: newline. In NORMAL: send; while a turn runs, it waits for the turn to end|
 |`Ctrl-T`   |While a turn runs: put the line into it, read after its current step|
@@ -297,7 +339,7 @@ the [hako-code README](https://github.com/mithraeums/hako-code#commands-inside-p
 
 **Tools** (once the project is trusted with `:trust`): the agent's (`read_file`, `list_dir`, `grep`, `glob`, `write_file`, `edit_file`, `edit_lines`, `run_shell`, `web_fetch`), each behind the `[y]/[n]/[a]` prompt above, with the output shown in the pane.
 
-**Pane control** (any focused pane): `:q rei` / `:q kami` (also `:close <name>`) closes the named side panel.
+**Pane control** (any focused pane): `:q code` / `:q kami` (also `:close <name>`) closes the named side panel.
 
 <p align="center"><sub><b>—— IV ——</b></sub></p>
 
@@ -315,6 +357,7 @@ one rc for every tool in the suite. hake reads, in order:
 # ~/.hakorc
 theme=terminal           # the default: your profile's colors
 edit.theme=gruvbox       # hake only
+term_bg=dark             # the ground under a theme on your terminal's colors, for the band under your lines (or light, #rrggbb)
 edit.keys=vim            # or emacs, nano
 show_line_numbers=1      # 2: relative
 status_line=1            # 0 never, 1 with more than one pane, 2 always
@@ -332,7 +375,7 @@ theme.mine.comment=#7a7a7a
 
 slots: `bg fg comment keyword type string number line_number status_bg status_fg visual_bg visual_fg accent err`.
 the old `theme_bg=R,G,B` keys still work on top of the active theme. the agent's keys (`ai_provider`, `ai_model` ...)
-live in the same file; keys are better kept out of it: `:login <provider>` in the Rei pane stores them in `~/.hako/credentials`.
+live in the same file; keys are better kept out of it: `:login <provider>` in the code pane stores them in `~/.hako/credentials`.
 
 <p align="center"><sub><b>—— V ——</b></sub></p>
 
@@ -353,12 +396,12 @@ hake colors 45 file types (`hake --hl-dump <file>` shows what it sees):
 
 ## Change Log
 
-### Latest: v0.2.2
-- **The plan's usage in Rei's header.** `5h 31%` at the right when hako's bar shows it (`:usage bar`), following each reply.
-- **The library's names in color.** `print`, `len`, `printf`, `console`, `append` and the rest, in nine languages.
-- **`auto_pairs=1`** closes ( [ { and quotes as you type (off by default).
-- The cursor shows from the start in iSh.
-- A SIGWINCH repaints the whole screen, so a terminal's palette change shows at once.
+### Latest: v0.2.3
+- **Code inside edit.** The agent pane is called code now. `ctrl-]` in any key mode goes there with your selection, or the file and line you are on, and back again.
+- **Watch code edit.** A file code changes while it is open updates in place as code writes, merged with your own unsaved changes, the new rows marked in the gutter; one `u` takes it back.
+- **Windows, for real.** hake opens in any Windows console now, the code pane runs hako there and `:run` runs your build, a PowerShell line installs it, and the release starts on a stock Windows (it never had).
+- **Every pane at once.** `:wa`, `:qa`, `:wqa`, `:xa` and `:qa!`.
+- **What each mode is known for.** vim: macros, `f`/`t` with `;` and `df)`, `gcc`, `>>`, `~`, `zz`, `ctrl-d`. emacs: the kill ring with `M-y`, `C-x C-x`, `M-u`, `C-t`, `C-l`, `M-;`, keyboard macros, and `C-x` lists what can follow it. nano: `M-3`, `M-}`, `^Q`, `M-]`, `M-D`, `M-N` and its macros.
 
 Earlier versions, and the full detail → [CHANGELOG.md](./CHANGELOG.md).
 

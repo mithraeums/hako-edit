@@ -106,11 +106,33 @@ jobs:
           export PATH=/mingw64/bin:$PATH
           make CC=gcc BUNDLE_HAKO=0
           ./hake.exe --version
+          sh tools/win-dlls.sh hake.exe
           mkdir -p ${{ matrix.staging }}
           cp hake.exe README.md LICENSE ${{ matrix.staging }}/
           [ -f icon/hake.ico ] && cp icon/hake.ico ${{ matrix.staging }}/ || true
           zip -r ${{ matrix.artifact }} ${{ matrix.staging }}
           (cd ${{ matrix.staging }} && sha256sum hake.exe > ../${{ matrix.sha }})
+
+      # the code pane's agent and the runner's shell line, started for real: on
+      # Windows neither had ever started (12-10), and --version never noticed
+      - name: Spawn test (windows)
+        if: matrix.platform == 'windows'
+        shell: msys2 {0}
+        run: |
+          export PATH=/mingw64/bin:$PATH
+          make CC=gcc spawn-test SPAWN_DIR=spawn-tmp
+
+      # and the zip's hake.exe started outside MSYS, with stock Windows' PATH:
+      # the runner's own PATH has Git's libwinpthread-1.dll, which hid that every
+      # release hake.exe died on a clean Windows (12-10)
+      - name: Start on a stock PATH (windows)
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          $env:Path = "$env:SystemRoot\system32;$env:SystemRoot;$env:SystemRoot\System32\WindowsPowerShell\v1.0"
+          $v = & ".\${{ matrix.staging }}\hake.exe" --version
+          if ($LASTEXITCODE -ne 0 -or "$v" -notmatch '^hake v') { Write-Error "hake.exe did not start on a stock PATH ($LASTEXITCODE)"; exit 1 }
+          Write-Output $v
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4

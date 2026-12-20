@@ -3,6 +3,37 @@
 All notable changes to hako-edit (binary: `hake`). Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 This project follows semver (`v0.x.y` is pre-1.0; expect breaking changes between minor versions).
 
+## [v0.2.3] - 2026-12-20
+
+### changed
+- hake's theme list reaches hako-code and hako-studio when each takes it (`make themes` there). `make themes-check` here says which copy differs and passes, failing only if hake.c's table cannot be read, and nothing here writes into the other two: a theme edit failed all three repos' gates until both copies were written
+- the `--pipe` conformance check moved to hako-code, which serves the wire (`make test-pipe` there). This repo's tests build and run only this repo; its gate built hako-code's working tree
+- the agent pane is called code, which is what it is: hako-code inside the editor. `:code` opens it, `:q code` closes it; `:rei` and `:ai` still work
+- the nano shortcut rows show `^] Code` where `^C Location` was (`^C` still shows the position)
+- the send to hako has no 8 KB cap, so a long prompt with a selection goes whole
+
+### added
+- your lines in the code pane sit on a band, in bold, so the chat reads as yours and its: a little of the theme's ink over its ground. A theme on the terminal's own colors knows neither, so `term_bg=` (dark, light, #rrggbb; hako's key too) gives it; without it there is no band, since a dark band on a light ground would hide the text
+- code inside edit: `ctrl-]` in any key mode goes from a file into code with the selection (vim visual, an emacs or nano region), or with the file and line the cursor is on. Its name shows over the input and it goes with the next message, once, the file named as it would be typed in the project; backspace on an empty line drops it. `ctrl-]` from code goes back to the file it came from
+- vim: `f` `t` `F` `T` with `;` and `,`, and `df)` `ct,` `yT(`; macros (`qa` … `q`, `@a`, `3@a`, `@@`, and `recording @a` while it records, in place of the last message); `gcc` and `gc` on a selection comment with the file type's comment, again to uncomment; `>>` `<<` and `>` `<` on a selection; `~`; `zz` `zt` `zb`; `ctrl-d` `ctrl-u`; `o` in visual. `g` in visual waits for a second key now (`gg`, `gc`), as in vim
+- emacs: a kill ring of sixteen, `M-y` after `C-y` steps back through it; `M-DEL` kills the word before the cursor (onto the front of a running kill); `C-x C-x` swaps point and mark; `M-u` `M-l` `M-c`; `C-t`; `C-l` recenters (middle, top, bottom); `M-;` comments the line or the region's lines; `M-m`; keyboard macros with `C-x (` `C-x )` `C-x e`; `C-x` lists what can follow it on the message line
+- nano: `M-3` comments; `M-}` `M-{` (and `Tab` with a mark) indent and unindent; `^Q` searches backward, `M-Q` finds the one before; `M-]` goes to the matching bracket; `M-D` counts lines, words and characters; `M-N` turns line numbers on and off; `M-:` records a macro, `M-;` plays it
+- code's edits land in the open buffer as it writes them: each change on disk is merged line by line (a diff of the file as last read against the disk and against the buffer), so a modified buffer takes it too, with the cursor and view kept on their text. A buffer with changes used to be left behind with a warning, and a clean one reloaded whole. The rows code wrote are marked in a gutter (a sign column appears while any are on screen when line numbers are off) until you edit them; `]c` `[c` hop between them; one `u` takes the change back. Lines both sides changed stay as you have them, the message line says where, and a plain `:w` still will not write over code's
+- on Windows, the code pane runs hako and `:run`, `:console` and `:build` run their line: neither had ever started there (the pane said there was no agent, `:run` that it was not wired). hako is found beside hake, in `%USERPROFILE%\.hako\bin` or on PATH; a line runs through cmd.exe with its output and errors in the runner, and stopping it stops everything it started. `console_sandbox=1` does not run a line there, as on a Linux without bwrap. `:install-agent` and `:update-agent` work on Windows too
+- `install.ps1`: hake on Windows in one line (`irm https://mithraeums.github.io/hake.ps1 | iex`), into `%USERPROFILE%\.hako\bin` beside hako and onto your PATH, checked against the release's sha256. A running `hake.exe` is moved aside, not overwritten, so it updates with hake open
+- the code pane's agent update works on Windows: hako's own `--update` never did (it does from hako 0.4.8)
+- `flake.nix`: `nix run github:mithraeums/hako-edit`, or `nix profile install`, on Linux and macOS
+- `tools/spawn-test.c` (in `make test`, and on Windows in release CI): the code pane's agent and the runner's line started for real, with a stand-in hako; on Windows the old build fails it
+- `tools/apart-test.sh` (in `make test`): a theme change here writes neither copy and fails neither gate, `themes.py agent` or `studio` writes only that copy, and `make test` does not reach into hako-code
+- `tools/modes.py` sections 8 to 12 pin every key above, code inside edit and code's edits landing in the buffer; each check fails on v0.2.2
+- vim's every-pane forms: `:wa` writes each changed file, `:qa` leaves when nothing is unsaved (and says how many are), `:wqa` and `:xa` do both, `:qa!` leaves whatever is unsaved (`tools/modes.py` section 13)
+
+### fixed
+- the Windows release never started on a stock Windows: MinGW's gcc took its threads from `libwinpthread-1.dll`, which Windows does not have, so `hake.exe` died before its first line (`0xC0000135`, nothing printed). Release CI passed because the runner's PATH has Git for Windows' copy of that DLL. It is linked in now (`-static`), `tools/win-dlls.sh` fails a release `.exe` that imports a DLL stock Windows lacks, and CI starts the zip's `hake.exe` on stock Windows' PATH
+- hake never started in a Windows console: it asked the console its size before it had taken the console's handles, and died on "getWindowSize" with its escape codes printed raw. It opens in conhost and Windows Terminal now
+- on Windows, Enter waited for a second byte and the next key died on "read: Permission denied", and with no key the screen never moved: a reply streaming in, the runner's output and a file changed on disk all waited for a keypress. Keys are read from the console as a POSIX terminal hands them over (UTF-8, arrows as escape sequences), at most 100 ms at a time, and a resized window is redrawn
+- hake drew Windows' own console in 8 colors, every theme flat and the code pane's band gone to black: the console names no terminal (no `TERM`, no `COLORTERM`), and hake took that for the plainest one. It draws in full color there now, as conhost and Windows Terminal both can
+
 ## [v0.2.2] - 2026-11-24
 
 ### added

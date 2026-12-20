@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""pty smoke test for the editor itself (the --pipe wire has pipe-conformance.py).
+"""pty smoke test for the editor itself (the --pipe wire is checked in hako-code: make test-pipe).
 Drives hake in a pseudo-terminal and checks what a user would lose data over:
 save writes the buffer, undo, a clean buffer reloads when the file changes on
 disk (even within the same second), a dirty buffer refuses to overwrite a file
@@ -135,19 +135,19 @@ def main():
     r.size(ROWS, COLS); r.pump(0.5)
     check("third" in r.text(), "the buffer survives ten resizes", r)
 
-    print("4  the Rei pane reads events longer than 64 KB")
-    r.cmd("rei"); r.pump(1.5)
+    print("4  the code pane reads events longer than 64 KB")
+    r.cmd("code"); r.pump(1.5)
     check(r.wait_for("BIGLINE_OK", 6), "a 70 KB event from the agent arrives whole", r)
-    r.keys("\x1b"); r.keys("\x17r"); r.pump(0.4)          # ctrl-w r: focus Rei
+    r.keys("\x1b"); r.keys("\x17r"); r.pump(0.4)          # ctrl-w r: focus code
     # every agent event used to force a full-screen clear: the editor flashed several
     # times per reply. The grid diff repaints only what changed.
     r.clears = 0
     r.keys("iping\x1b"); r.keys("\r"); r.pump(0.2)
-    check(r.wait_for("BIGREPLY_OK", 6), "a reply arrives in the Rei pane", r)
+    check(r.wait_for("BIGREPLY_OK", 6), "a reply arrives in the code pane", r)
     check(r.clears == 0, "and the screen is not cleared for it (%d full clears)" % r.clears, r)
-    check("AI NORMAL" in r.text() or "press 'i'" in r.text(), "ctrl-w r focuses Rei", r)
+    check("AI NORMAL" in r.text() or "press 'i'" in r.text(), "ctrl-w r focuses code", r)
     r.keys(":help\r"); r.pump(0.5)
-    check(r.wait_for("Help: commands & keys", 3), ":help with Rei focused opens the editor's help (it used to vanish)", r)
+    check(r.wait_for("Help: commands & keys", 3), ":help with code focused opens the editor's help (it used to vanish)", r)
     r.keys("\x1b"); r.pump(0.3)
     # :login over the pane: hako asks with input_request. The pane had no answer, so
     # the key went into the transcript as a chat line and the login waited forever
@@ -166,14 +166,14 @@ def main():
     r.keys("isteer this way\x14"); r.pump(0.3)
     check(r.wait_for("LONG_DONE", 4) and "steer this way" in r.text(), "ctrl-t mid-turn steers the running turn", r)
     check(r.wait_for("QUEUED_SENT", 4), "and the queued line goes when the turn ends", r)
-    # 11-23: the plan's fullest limit in Rei's header, as code's bar has it with :usage bar
+    # 11-23: the plan's fullest limit in the code pane's header, as code's bar has it with :usage bar
     r.keys("\x1b"); r.keys("iUSAGE_ON\x1b"); r.keys("\r"); r.pump(0.3)
-    check(r.wait_for("USAGE_SENT_ON", 4) and "5h 31%" in r.text() and "Rei: fake" not in r.text(),
-          "hako's limits put the plan's usage in Rei's header, with no status flash", r)
+    check(r.wait_for("USAGE_SENT_ON", 4) and "5h 31%" in r.text() and "code: fake" not in r.text(),
+          "hako's limits put the plan's usage in the code pane's header, with no status flash", r)
     r.keys("iUSAGE_OFF\x1b"); r.keys("\r"); r.pump(0.3)
     check(r.wait_for("USAGE_SENT_OFF", 4) and "5h 31%" not in r.text(), "and take it away when hako's bar has it off", r)
     r.keys("\x1b"); r.pump(0.2)
-    r.cmd("rei"); r.pump(0.3)
+    r.cmd("rei"); r.pump(0.3)                          # the old name still closes it
 
     print("5  quit")
     r.cmd("q")
@@ -195,6 +195,30 @@ def main():
     r.keys("i(x\x1b"); r.cmd("w")
     check(read("q.txt") == "(x\n", "off by default: ( is one character", r)
     r.cmd("q")
+
+    # 12-13, the user: "distinguish everything a lot better". Your lines in the code pane sit
+    # on a band, in bold: the theme's ink over its ground, or term_bg's for the terminal's colors
+    print("7  your lines on a band in the code pane")
+    def your_row(r, text):
+        for y in range(ROWS):
+            line = "".join(r.screen.buffer[y][x].data for x in range(COLS))
+            i = line.find("› " + text)
+            if i >= 0: return y, i
+        return None, None
+    for theme, extra, want in (("mithraeum", "", True), ("terminal", "", False), ("terminal", "term_bg=dark\n", True)):
+        open(rc, "w").write("show_splash=0\ntheme=%s\n%s" % (theme, extra))
+        r = Run("b.txt"); r.wait_for('"b.txt"', 10); r.pump(0.3)
+        r.cmd("code"); r.pump(1.5); r.wait_for("BIGLINE_OK", 6)
+        r.keys("\x1b"); r.keys("\x17r"); r.pump(0.4)
+        r.keys("iband line\x1b"); r.keys("\r"); r.pump(0.3); r.wait_for("BIGREPLY_OK", 6)
+        y, x = your_row(r, "band line")
+        b = r.screen.buffer
+        got = y is not None and b[y][x].bg == b[y][x + 20].bg and b[y][x].bg != b[y - 1][x].bg and b[y][x + 2].bold
+        none = y is not None and b[y][x].bg == b[y - 1][x].bg
+        check(got if want else none, "%s%s: %s" % (theme, " + " + extra.strip() if extra else "",
+              "your line on a band across the pane, in bold" if want else "no band, its ground not known"), r)
+        r.keys("\x1b"); r.cmd("q!"); r.exit_status()
+    open(rc, "w").write("show_splash=0\n")
 
     reports = [p for p in glob.glob(SANLOG + "*") if os.path.getsize(p)]
     for p in reports:
