@@ -15,7 +15,7 @@
   <a href="https://github.com/mithraeums/hako-edit/releases"><img src="https://img.shields.io/badge/version-v0.2.3-ece7da?style=flat-square&labelColor=14130f" alt="v0.2.3"/></a>
   <img src="https://img.shields.io/badge/license-GPL--3.0-ece7da?style=flat-square&labelColor=14130f" alt="GPL-3.0"/>
   <img src="https://img.shields.io/badge/C99-single%20file-ece7da?style=flat-square&labelColor=14130f" alt="C99 single file"/>
-  <img src="https://img.shields.io/badge/themes-19-ece7da?style=flat-square&labelColor=14130f" alt="19 themes"/>
+  <img src="https://img.shields.io/badge/themes-20-ece7da?style=flat-square&labelColor=14130f" alt="20 themes"/>
   <img src="https://img.shields.io/badge/languages-40%2B-ece7da?style=flat-square&labelColor=14130f" alt="40+ languages"/>
 </p>
 
@@ -32,7 +32,7 @@
 </p>
 
 <p align="center">
-  <img src="https://github.com/mithraeums/mithraeums.github.io/blob/main/assets/readme-screenshots/hako-edit/rei.png?raw=true" alt="hake with code beside main.c: code proposes an edit, it is allowed, and the open buffer reloads with the new code" width="100%"/><br/>
+  <img src="https://github.com/mithraeums/mithraeums.github.io/blob/main/assets/readme-screenshots/hako-edit/rei.png?raw=true" alt="hake with code beside main.c: the program code wrote into the open file, each of its rows marked, then built and run in the pane" width="100%"/><br/>
   <sub>箱 <b>code inside edit</b>: <a href="https://github.com/mithraeums/hako-code">hako-code</a> in a split pane, its tools and approvals drawn by the editor</sub>
 </p>
 
@@ -104,6 +104,7 @@ cp hake /usr/local/bin/hake          # Linux / macOS
 ```sh
 curl -fsSL https://mithraeums.github.io/hake.sh | sh       # the editor
 curl -fsSL https://mithraeums.github.io/install.sh | sh    # the whole suite: editor, agent, engine
+brew install mithraeums/tap/hake                          # with Homebrew
 nix profile install github:mithraeums/hako-edit            # with Nix (or nix run)
 ```
 
