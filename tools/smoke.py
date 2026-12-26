@@ -5,7 +5,8 @@ save writes the buffer, undo, a clean buffer reloads when the file changes on
 disk (even within the same second), a dirty buffer refuses to overwrite a file
 changed on disk until :w!, :e! reloads, a resize storm, a clean quit.
 
-Needs python3 + `pip install pyte`. Usage: python3 tools/smoke.py [path/to/hake]
+Needs python3 + `pip install pyte`. Usage: python3 tools/smoke.py [path/to/hake [1|2|3]]
+(1 is sections 1 to 5, 2 is 6 to 8, 3 is 9: parts to run at once)
 Build with -fsanitize=address,undefined to make it a sanitizer gate: reports go
 to a log file here, and any report fails the run."""
 import os, pty, sys, time, select, struct, fcntl, termios, signal, shutil, tempfile, glob
@@ -85,8 +86,12 @@ class Run:
             self.pump(0.05)
             p, st = os.waitpid(self.pid, os.WNOHANG)
             if p: return st
-        os.kill(self.pid, signal.SIGKILL); os.waitpid(self.pid, 0)
+        self.kill()
         return None
+
+    def kill(self):
+        os.kill(self.pid, signal.SIGKILL); os.close(self.fd)   # closed first: a Mac waits 0.6 s for unread output
+        os.waitpid(self.pid, 0)
 
 def read(name):
     return open(os.path.join(PROJ, name)).read()
@@ -96,14 +101,31 @@ def main():
     if not os.path.exists(HAKE):
         print("missing hake binary:", HAKE); return 2
     fresh()
-    f = os.path.join(PROJ, "a.txt")
     # hake finds its agent beside its own binary: run a copy with the fake next to it
     bindir = os.path.join(WORK, "bin"); os.makedirs(bindir)
     shutil.copy2(HAKE, os.path.join(bindir, "hake"))
     shutil.copy2(os.path.join(HERE, "fakehako.py"), os.path.join(bindir, "hako"))
     HAKE = os.path.join(bindir, "hake")
+    part = sys.argv[2] if len(sys.argv) > 2 else "123"
+    if "1" in part: first()
+    if "2" in part: second()
+    if "3" in part: third()
 
+    reports = [p for p in glob.glob(SANLOG + "*") if os.path.getsize(p)]
+    for p in reports:
+        print(open(p).read()[:3000])
+    check(not reports, "no sanitizer reports")
+    shutil.rmtree(WORK, ignore_errors=True)
+    print("RESULT:", "PASS" if ok else "FAIL")
+    return 0 if ok else 1
+
+def first():
+    f = os.path.join(PROJ, "a.txt")
     print("1  edit, save, undo")
+    open(os.path.join(PROJ, "early.c"), "w").write("foo(bar, baz);\n")
+    r = Run("early.c"); os.write(r.fd, b"f,dt;:wq\r")     # before it has drawn, or read, anything
+    st = r.exit_status()
+    check(st == 0 and read("early.c") == "foo(bar;\n", "keys typed while it starts are kept, Enter too: exit %s, %r" % (st, read("early.c")), r)
     r = Run("a.txt"); r.wait_for('"a.txt"', 10); r.pump(0.3)
     check(b"\x1b[2 q" in getattr(r, "raw", b""), "the cursor has its shape from the start, before any key (iSh drew none until i, esc)", r)
     r.keys("ihello world\x1b"); r.cmd("w")
@@ -180,6 +202,7 @@ def main():
     st = r.exit_status()
     check(st is not None and os.WIFEXITED(st) and os.WEXITSTATUS(st) == 0, ":q exits 0")
 
+def second():
     print("6  auto_pairs (issue #18)")
     rc = os.path.join(HOME, ".hakorc")
     open(rc, "a").write("auto_pairs=1\nauto_indent=0\n")
@@ -220,13 +243,99 @@ def main():
         r.keys("\x1b"); r.cmd("q!"); r.exit_status()
     open(rc, "w").write("show_splash=0\n")
 
-    reports = [p for p in glob.glob(SANLOG + "*") if os.path.getsize(p)]
-    for p in reports:
-        print(open(p).read()[:3000])
-    check(not reports, "no sanitizer reports")
-    shutil.rmtree(WORK, ignore_errors=True)
-    print("RESULT:", "PASS" if ok else "FAIL")
-    return 0 if ok else 1
+    print("8  a tool's result is one row that wraps once; a long chat goes on")
+    globals().update(COLS=160, ROWS=44)
+    open(rc, "w").write("show_splash=0\nexplorer_width=30\n")      # the pane's width too: 25 columns of text
+    r = Run("t.txt"); r.wait_for('"t.txt"', 10); r.pump(0.3)
+    r.cmd("code"); r.wait_for("BIGLINE_OK", 6); r.pump(0.3)
+    x0 = r.screen.display[0].index("│") if "│" in r.screen.display[0] else r.screen.display[1].index("│")
+    r.keys("\x17r"); r.cmd("clear"); r.keys("iTOOLROWS\x1b\r", 0.02)
+    check(r.wait_for("ROWS_END", 4), "six tools report", r)
+    rows = [l[x0 + 1:].rstrip() for l in r.screen.display]
+    got = [l for l in rows[next(i for i, l in enumerate(rows) if "run_shell(true)" in l):] if l.strip()]
+    got = got[:next(i for i, l in enumerate(got) if "ROWS_END" in l)]
+    want = [" ├ $ run_shell(true)", " │   (no output)", " ├ $ run_shell(echo hi)", " │   hi", " ├ e edit_file(code.c)",
+            " │   replaced 88 bytes with", " │ 1204 bytes in", " │ src/editor/panes/code.c", " │ (3 places, 117 lines)",
+            " ├ $ run_shell(echo)", " │   1 bytes", " ├ $ run_shell(seq 101 130)"] + \
+           [" │   %d" % i for i in range(101, 110)] + [" │   110 …", " ├ $ run_shell(cat big)", " │   one", " │   two …",
+            " ├ $ run_shell(line)", " │   x" + "é" * 22] + [" │ " + "é" * 25] * 3 + [" │ " + "é" * 22 + " …",
+            " │ a row that fits to an end", " │ and a rest"]
+    check(got == want, "no size over the text, no … on its own row or on a whole result, cut only at the pane's edge", r)
+    for a, b in zip(got + [""] * 40, want):
+        if a != b: print("       got %r, want %r" % (a, b)); break
+    ask = "iLONGCHAT\x1b\r"
+    r.keys(ask, 0.02)
+    check(r.wait_for("NEWEST_LINE", 4), "past a thousand lines the newest still shows", r)
+    r.keys("g"); r.pump(0.3)
+    check("old line 0 " not in r.text() + " " and "old line" in r.text(), "and the oldest are what went", r)
+    r.keys("G"); r.keys(ask, 0.02); r.pump(1.0)
+    check("NEWEST_LINE" in r.text(), "again and again", r)
+    r.cmd("q!"); r.exit_status()
+    globals().update(COLS=100, ROWS=30)
+    open(rc, "w").write("show_splash=0\n")
+
+def third():
+    print("9  ctrl-c stops the running turn")
+    def pane(*args):
+        r = Run("s.txt", *args); r.wait_for('"s.txt"', 10); r.pump(0.3)
+        r.keys("\x1d"); r.wait_for("BIGLINE_OK", 6); r.pump(0.3)      # ctrl-]: into code, in every key mode
+        return r
+    def ask(r, line): r.keys("\x1bi" + line + "\x1b\r", 0.02)
+    def stop(r, key="\x03", secs=1.0):
+        """the key, and how long until the pane says the turn is over"""
+        t = time.time(); os.write(r.fd, key.encode())
+        said = r.wait_for("stopped", secs)
+        return said and "..." not in r.text(), time.time() - t
+    r = pane()
+    ask(r, "LONGTURN one")
+    check("thinking..." in r.text(), "a turn runs", r)
+    os.write(r.fd, b"\x03"); r.pump(0.15)
+    check("stopping..." in r.text(), "ctrl-c says it is stopping", r)
+    check(r.wait_for("stopped", 1) and "stopping" not in r.text() and "interrupted" not in r.text(), "and within a second that it stopped, once", r)
+    r.keys("\x03")
+    check(" code " in r.screen.display[0], "one ctrl-c too many does not close the pane", r)
+    ask(r, "hello")
+    check(r.wait_for("BIGREPLY_OK", 4), "the next prompt is answered", r)
+    r.cmd("clear"); ask(r, "LONGTURN two"); r.keys("ihalf a line", 0.02)
+    ok1, t = stop(r)
+    check(ok1 and "half a line" in r.text(), "it works while typing too, and keeps the line (%.1fs)" % t, r)
+    r.keys("\x15" + "\x7f" * 12, 0.01); r.cmd("clear"); ask(r, "TWOASKS")
+    check(r.wait_for("ASKED_1", 3) and "allow?" in r.text(), "a tool waits for its yes", r)
+    ok1, t = stop(r)
+    check(ok1 and r.wait_for("ASKS stop=1 no=2", 1) and "ASKED_2" not in r.text(), "ctrl-c answers no to it and to the one after (%.1fs)" % t, r)
+    r.pump(1.5); r.cmd("clear"); ask(r, "MCPASK")
+    said = r.wait_for("allow?", 3) and " ".join(" ".join(l[l.rfind("│") + 1:] for l in r.screen.display).replace("·", " ").split())
+    check(said and "[a] always run this tool" in said,
+          "for an MCP server's tool, always means that tool, and says so", r)
+    r.keys("a")
+    check(r.wait_for("MCPASK answer=a", 2), "and a answers it", r)
+    r.cmd("clear"); ask(r, "PICKASK")
+    check(r.wait_for("which one?", 3), "a question waits for a pick", r)
+    ok1, t = stop(r)
+    check(ok1 and r.wait_for("ASKS stop=1 no=1", 1) and "which one?" not in r.text(), "ctrl-c closes it and ends the turn (%.1fs)" % t, r)
+    r.pump(1.5); r.cmd("clear"); r.keys("i:login openai\r", 0.02); r.wait_for("paste API key", 4); r.keys("sk-FAKE-half", 0.02)
+    ok1, t = stop(r)
+    check(ok1 and "sk-FAKE" not in r.text(), "a key half typed for :login goes with the stop, never shown (%.1fs)" % t, r)
+    r.pump(1.5); r.cmd("clear"); ask(r, "LONGTURN three"); ask(r, "QUEUED_LINE")
+    stop(r)
+    check(r.wait_for("QUEUED_SENT", 2), "a line queued during the turn goes once it stopped", r)
+    r.pump(2.2); r.keys("\x03")
+    check(" code " not in r.screen.display[0], "with no turn running, ctrl-c closes the pane as before", r)
+    r.cmd("q!"); r.exit_status()
+
+    r = pane("--emacs")
+    ask(r, "LONGTURN four")
+    ok1, t = stop(r, "\x07")
+    check(ok1, "with emacs's keys C-g stops it too (%.1fs)" % t, r)
+    r.keys("\x18\x03"); r.exit_status()
+
+    os.environ["FAKE_HAKO_VERSION"] = "0.4.8"               # a stop there ended every later turn as it began
+    r = pane("--nano")
+    ask(r, "LONGTURN five"); r.keys("\x03")
+    check("EARLY" not in r.text() and "thinking..." in r.text() and ":update-agent" in r.text(),
+          "a hako before 0.4.9 is not sent a stop, and the message line says what to do", r)
+    del os.environ["FAKE_HAKO_VERSION"]
+    r.kill()
 
 if __name__ == "__main__":
     sys.exit(main())

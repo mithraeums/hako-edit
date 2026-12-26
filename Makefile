@@ -63,7 +63,9 @@ else
 TARGETS = $(BIN)
 endif
 
-.PHONY: all bundle clean icons install uninstall smoke test themes-check apart-test spawn-test
+PTY  = pty-wide-wrap pty-close-pane pty-hl-test
+PTY2 = pty-smoke-1 pty-smoke-2 pty-smoke-3 pty-modes-1 pty-modes-2 pty-modes-3
+.PHONY: all bundle clean icons install uninstall smoke test themes-check apart-test spawn-test mac-check asan $(PTY) $(PTY2)
 all: $(TARGETS)
 
 # The pair, when you actually want both from this directory.
@@ -140,8 +142,9 @@ clean:
 	rm -rf hake_asan.dSYM
 
 # Every check this repo has, on this repo alone. The --pipe wire hake reads is
-# checked in hako-code, which serves it (make test-pipe there).
-test: smoke spawn-test themes-check apart-test
+# checked in hako-code, which serves it (make test-pipe there). Each works in a temp
+# dir of its own, so `make -j9 test` runs them side by side: about a minute, not five.
+test: smoke spawn-test themes-check apart-test mac-check
 
 # The suite's one theme list lives in hake.c. hako-code and hako-studio each take
 # their copy on their own (`make themes` there runs tools/themes.py), so nothing
@@ -162,18 +165,22 @@ spawn-test:
 apart-test:
 	@sh tools/apart-test.sh
 
+# the release waits for no Mac, and the Mac binary zig builds for it runs (tools/macos-zig.sh)
+mac-check:
+	@sh tools/macos-zig.sh check
+
 # pty smoke test of the editor under ASan+UBSan (needs python3 + pyte): saving, panes,
 # the rc, nano/emacs keys, the console, the Rei menu; then the highlighting (hl-test)
 # ASan+UBSan where the compiler can link them (musl — Alpine, iSh — ships neither).
 SAN := $(shell printf 'int main(void){return 0;}\n' | $(CC) -fsanitize=address,undefined -x c - -o /dev/null 2>/dev/null && echo -fsanitize=address,undefined)
-smoke:
+asan:
 	@[ -n "$(SAN)" ] || echo "smoke: this compiler has no ASan/UBSan — running without them"
 	$(CC) $(SAN) -g -O1 -Wall -Wextra hake.c -o hake_asan -lpthread
-	python3 tools/smoke.py ./hake_asan
-	python3 tools/wide-wrap.py ./hake_asan
-	python3 tools/close-pane.py ./hake_asan
-	python3 tools/modes.py ./hake_asan
-	python3 tools/hl-test.py ./hake_asan
+smoke: $(PTY2) $(PTY)
+$(PTY): pty-%: asan
+	python3 tools/$*.py ./hake_asan
+$(PTY2): pty-%: asan
+	python3 tools/$(basename $(subst -,.,$*)).py ./hake_asan $(lastword $(subst -, ,$*))
 
 # ---------- install / uninstall ----------
 PREFIX ?=

@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/mithraeums/hako-edit/releases"><img src="https://img.shields.io/badge/version-v0.2.3-ece7da?style=flat-square&labelColor=14130f" alt="v0.2.3"/></a>
+  <a href="https://github.com/mithraeums/hako-edit/releases"><img src="https://img.shields.io/badge/version-v0.2.4-ece7da?style=flat-square&labelColor=14130f" alt="v0.2.4"/></a>
   <img src="https://img.shields.io/badge/license-GPL--3.0-ece7da?style=flat-square&labelColor=14130f" alt="GPL-3.0"/>
   <img src="https://img.shields.io/badge/C99-single%20file-ece7da?style=flat-square&labelColor=14130f" alt="C99 single file"/>
   <img src="https://img.shields.io/badge/themes-20-ece7da?style=flat-square&labelColor=14130f" alt="20 themes"/>
@@ -55,14 +55,14 @@
 - **Modal Editing**: vim keys by default (normal, insert, visual, visual-line); emacs or nano keys with `--emacs` / `--nano` or `edit.keys=` in the rc
 - **Each mode's own habits**: vim's macros (`qa` … `@a`), `f`/`t` with `;`, `gcc`, `zz`, `>>`; emacs's kill ring (`M-y`), `C-x C-x`, `M-u`, `C-t`, `C-l`, keyboard macros; nano's `M-3`, `M-}`, `^Q`, `M-D`, `M-:` macros. Wherever you come from, the keys you reach for do what you expect
 - **Barebones by default**: one window looks like vim (`~` rows, a ruler on the last line, no status bar, no line numbers); bars and titles appear with a second pane
-- **Full Motion Set**: counts, named registers, text objects (`diw`, `ci"`, `da(`), `f`/`t` and `df)`, marks, jumplist, dot-repeat, macros, `:s/` substitution, bracket match
+- **Full Motion Set**: counts, named registers, text objects (`diw`, `ci"`, `da(`), `f`/`t` and `df)`, marks, jumplist, dot-repeat, macros, `:s/` substitution (with `c` it asks at each), bracket match
 - **Multi-Pane Support**: Split horizontally and vertically, resize with `Ctrl-W +/-/</>`, jump with `Ctrl-W 1-9`; with more than one pane each gets a title bar (`pane_titles=0` turns it off)
 - **File Explorer**: 箱 Kami - directory navigation, hidden-file toggle, dirs-first sort
 - **Code inside edit**: [hako-code](https://github.com/mithraeums/hako-code) in a split pane, over its `--pipe` protocol. `ctrl-]` in any key mode goes there with your selection (or the file and line you are on) and back again. Local hako models (`hako-sho` 3B / `hako-koi` 7B) or any of its 14 cloud providers; its tools, approvals, pickers and sessions, rendered by the editor. A file code edits changes in front of you as it writes, merged with what you are typing elsewhere in it
 - **Skills**: the agent's [Agent Skills](https://agentskills.io): `:skill install owner/repo` from the code pane
 - **Syntax Highlighting**: 45 file types; markdown done properly (headings, emphasis, code spans and fenced blocks in their own language, lists and task boxes, links, quotes, tables, front matter); multi-line strings and comments, escapes and numbers in every language
-- **Undo/Redo**: time-bounded undo blocks, configurable depth
-- **Visual Selection**: character and line modes with yank/delete/change, count feedback
+- **Undo/Redo**: with vim keys one `u` takes back a command and all you typed with it, blocks by time with the other two; configurable depth
+- **Visual Selection**: character and line modes with yank/delete/change, and `:` for its lines: write them to a file of their own, replace in them, delete them
 - **Clipboard**: bracketed paste, system clipboard via `Ctrl-C`/`Ctrl-V`
 - **Fast Search**: incremental with `n`/`N`, all matches highlighted
 - **Console**: `:console` opens a shell line under the runner pane, in the project dir; `console_sandbox=1` runs it under `sandbox-exec` (macOS) or `bwrap` (Linux), writes only to the project and `$TMPDIR`, no network
@@ -84,7 +84,7 @@ gcc hake.c -o hake -lpthread
 make                 # the editor; :install-agent fetches the agent later
 make bundle          # the editor AND the hako agent, from ../hako-code/hako.c
 make NO_AGENT=1      # editor with no agent path at all (the code pane stays inert)
-make test            # the pty smoke tests, the spawn test, theme sync
+make -j9 test        # the pty smoke tests, the spawn test, theme sync: a minute, side by side
 ```
 
 **Run**
@@ -112,7 +112,7 @@ nix profile install github:mithraeums/hako-edit            # with Nix (or nix ru
 irm https://mithraeums.github.io/hake.ps1 | iex            # Windows, in PowerShell
 ```
 
-Verifies sha256, installs to `/usr/local/bin` if writable else `~/.local/bin`. macOS quarantine xattr stripped post-install. Where there is no release binary (iSh is 32-bit x86) it builds from source. `VERIFY=0` skips the sha check, `PREFIX=/opt` relocates, `SOURCE=1` forces a source build. On Windows it puts `hake.exe` in `%USERPROFILE%\.hako\bin`, where hako goes too, and adds that folder to your PATH; the code pane and `:run` work in any Windows console.
+Verifies sha256, installs to `/usr/local/bin` if writable else `~/.local/bin`. macOS quarantine xattr stripped post-install. The macOS binary is built for macOS 11 and later on Apple silicon, 10.15 and later on Intel. Where there is no release binary (iSh is 32-bit x86) it builds from source. `VERIFY=0` skips the sha check, `PREFIX=/opt` relocates, `SOURCE=1` forces a source build. On Windows it puts `hake.exe` in `%USERPROFILE%\.hako\bin`, where hako goes too, and adds that folder to your PATH; the code pane and `:run` work in any Windows console.
 
 ### Executable icon
 
@@ -212,6 +212,7 @@ every pane, `:` command, the explorer, runner, console and code work in all thre
 |`Ctrl-V` |Paste from system clipboard|
 |`:w`     |Save                   |
 |`:e <file\|dir>`|Open file, or explorer at a directory (`:e ..`)|
+|`:s/a/b/g`, `:%s/a/b/gc`|Replace on the line; on every line, asked at each: `y` `n`, `a` for all the rest, `q` to stop|
 |`:q`     |Quit                   |
 |`:wq`    |Save and quit          |
 |`Ctrl-F` |Page forward           |
@@ -237,6 +238,7 @@ every pane, `:` command, the explorer, runner, console and code work in all thre
 |`o`       |To the other end       |
 |`>,<`     |Indent, unindent the lines|
 |`gc`      |Comment the lines      |
+|`:`       |A command for its lines: `:w NAME` writes them to a file, `:s/a/b/g`, `:d`|
 |`Ctrl-]`  |code, with the selection|
 |`Ctrl-C`  |Copy to system clipboard|
 |`Esc`     |Exit visual mode       |
@@ -315,7 +317,7 @@ code's file, `:w!` keeps yours.
 |`v`        |Visual select (copy-only in history)|
 |`j,k`      |Navigate history                    |
 |`Ctrl-W w` |Switch pane                         |
-|`Ctrl-C`   |Close panel                         |
+|`Ctrl-C`   |While a turn runs: stop it (`C-g` too with emacs keys). With none running: close the panel|
 |`:q`       |Close panel                         |
 
 ### Pane commands (editor-owned: the `:` line, not sent to the agent)
@@ -397,12 +399,14 @@ hake colors 45 file types (`hake --hl-dump <file>` shows what it sees):
 
 ## Change Log
 
-### Latest: v0.2.3
-- **Code inside edit.** The agent pane is called code now. `ctrl-]` in any key mode goes there with your selection, or the file and line you are on, and back again.
-- **Watch code edit.** A file code changes while it is open updates in place as code writes, merged with your own unsaved changes, the new rows marked in the gutter; one `u` takes it back.
-- **Windows, for real.** hake opens in any Windows console now, the code pane runs hako there and `:run` runs your build, a PowerShell line installs it, and the release starts on a stock Windows (it never had).
-- **Every pane at once.** `:wa`, `:qa`, `:wqa`, `:xa` and `:qa!`.
-- **What each mode is known for.** vim: macros, `f`/`t` with `;` and `df)`, `gcc`, `>>`, `~`, `zz`, `ctrl-d`. emacs: the kill ring with `M-y`, `C-x C-x`, `M-u`, `C-t`, `C-l`, `M-;`, keyboard macros, and `C-x` lists what can follow it. nano: `M-3`, `M-}`, `^Q`, `M-]`, `M-D`, `M-N` and its macros.
+### Latest: v0.2.4
+- **`ctrl-c` stops code.** In every key mode, while it runs a command, writes a reply or waits for your answer. What it said stays, and a line you queued goes next.
+- **A selection, as in Vim.** With vim keys one `u` brings back what `d`, `x` or `c` took from it, and `:` takes a command for its lines: `:w NAME` writes them to a file of their own, `:s/a/b/g` replaces in them, `:d` deletes them.
+- **`:%s/a/b/gc` asks at each.** `y`, `n`, `a` for all the rest, `q` to stop, in every key mode.
+- **Every letter, everywhere.** Accented letters, and any other past ASCII, can be typed with nano and emacs keys too, and into the `:` line, a search and a replace.
+- **A long chat goes on.** Past a thousand rows the code pane showed nothing new, not even the question waiting for your `y`.
+- **Tidier results.** A tool's one-line answer takes one row, not three, and text wraps once, at the pane's width.
+- **Older Macs.** The Mac binary is built for macOS 11 on Apple silicon and 10.15 on Intel.
 
 Earlier versions, and the full detail → [CHANGELOG.md](./CHANGELOG.md).
 

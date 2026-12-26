@@ -3,6 +3,31 @@
 All notable changes to hako-edit (binary: `hake`). Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 This project follows semver (`v0.x.y` is pre-1.0; expect breaking changes between minor versions).
 
+## [v0.2.4] - 2026-12-25
+
+### added
+- `ctrl-c` in the code pane stops the running turn, in every key mode, while you type too (`C-g` as well with emacs keys). No key did: it ran to its end, or the pane was closed on it. The pane says `stopping...` and then `stopped`, what was already said stays, a tool or a question waiting for you is answered no, and a line you queued goes next. With no turn running it closes the pane as before, but not in the second after a stop. It needs hako 0.4.9: an older one is not sent the stop, and the message line says to update it
+- `:` on a selection (vim keys) opens `:'<,'>`, and `w NAME`, `s/old/new/g` and `d` take the selected lines, as in Vim: `w NAME` writes them alone, leaves this file's name and unsaved changes as they are, and writes over a file that is there only with `w!`. It opened nothing before, and the letters after it acted as keys: `:w g.txt` deleted the lines
+- `:s/a/b/gc` asks at each, in every key mode: `y`, `n`, `a` for all the rest, `q` or esc to stop. It changed every one and asked nothing
+
+### changed
+- the Mac binary of a release is built by zig on Linux (`tools/macos-zig.sh`, `tools/macfat.py`), as hako-code's and the engine's are, for the oldest macOS chosen for each chip: 11 on Apple silicon, 10.15 on an Intel Mac. It asked for the build machine's own (26 in v0.2.3), and the release waited for a GitHub Mac, which hako-code's v0.4.9 never got. `sh tools/macos-zig.sh check` fails if a release job runs on a Mac again, and drives the Intel half through the editor's smoke test
+- `make -j9 test` runs the tests side by side, a minute rather than five
+
+### fixed
+- `u` brings back what `d`, `x` or `c` took from a selection, and nothing else. It said there was nothing to undo, or took back the change before it
+- no letter is cut in half: a selection over two lines that ended on an accented one left half of it in the file, `y` took half of one along, and with `word_wrap=0` up and down could stop inside one, where the next key split it
+- accented letters, and any other past ASCII, can be typed with nano and emacs keys, and in every key mode into the `:` line, a search and a replace. They were dropped, so `:%s/ñ/n/g` found nothing. `r`, `f` and `t` take one too, and backspace, del and the arrows take it whole in code's line and the console's
+- a selection takes what it shows: `Vjd` left an empty line, `V` made upward cut the wrong text, one that began on an empty line lost the rest of its last line, empty lines inside it were missing from what `p` put back, and `vd` in an empty file ended hake
+- with vim keys what you type is one `u` with the command that began it (`cw`, `o`, `c`), however long it takes, until you move the cursor. After a pause it took three, and the first did nothing
+- `yyp` and `ddp` leave no empty line under what they paste, and `3p` puts letters side by side
+- Home, End, PageUp and PageDown move while you type with vim keys. They wrote a broken byte into the text, and Del at the very end deleted the letter before it
+- a long chat went silent: past a thousand rows the code pane showed nothing new, not the reply, not the question waiting for your `y`. The oldest lines go now
+- a tool's one-line result takes one row where it took two or three: the size (`11 bytes`) shows only when there is no text, and `…` ends the last row, only when something was cut. A one-line result had a `…` under it with nothing missing
+- text in the code pane wraps once, at the pane's width. It was cut at 60 bytes first, which left single words on rows of their own and put line breaks into what you yank; a word that fits the row exactly stays on it, and a long path has no empty row above it
+- keys typed while hake starts are kept, Enter too. They were thrown away until its screen was up: a few milliseconds here, longer on a slow or busy machine
+- `[a]` for an MCP server's tool says `always run this tool`, which is what it does. It said `always read this project`
+
 ## [v0.2.3] - 2026-12-20
 
 ### changed
