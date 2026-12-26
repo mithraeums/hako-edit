@@ -4,8 +4,11 @@ the project's, with its denylist), theme writes that keep the rc's comments,
 custom themes, the start screen, nano and emacs keys, the console (and its
 sandbox on macOS), the code pane's command menu, the terminal theme painting
 no background, what each key mode is known for (12-09), code inside edit, code's edits
-landing in the open buffer, and vim's every-pane :qa :wa :wqa. usage: tools/modes.py ./hake  (an ASan build makes it a gate)"""
+landing in the open buffer, vim's every-pane :qa :wa :wqa, and selections: cut, undone, given
+to a : command, and :s asking at each (12-24). usage: tools/modes.py ./hake [1|2|3]
+(an ASan build makes it a gate; 1 is sections 1 to 7, 2 is 8 to 13, 3 is 14, so all can run at once)"""
 import os, pty, sys, time, select, struct, fcntl, termios, signal, shutil, tempfile, glob
+from concurrent.futures import ThreadPoolExecutor
 import pyte
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -30,12 +33,12 @@ def fresh(global_rc="", project_rc=None):
     if project_rc is not None: open(os.path.join(PROJ, ".hakorc"), "w").write(project_rc)
 
 class Run:
-    def __init__(self, *args, binary=None, env_extra=None):
+    def __init__(self, *args, binary=None, env_extra=None, cwd=None):
         self.screen = pyte.Screen(COLS, ROWS); self.stream = pyte.ByteStream(self.screen); self.raw = b""
         pid, fd = pty.fork()
         if pid == 0:
-            os.chdir(PROJ)
-            env = dict(os.environ, HOME=HOME, TERM="xterm-256color", ASAN_OPTIONS="detect_leaks=0:log_path=" + SANLOG,
+            os.chdir(cwd or PROJ)
+            env = dict(os.environ, HOME=cwd or HOME, TERM="xterm-256color", ASAN_OPTIONS="detect_leaks=0:log_path=" + SANLOG,
                        UBSAN_OPTIONS="print_stacktrace=1:log_path=" + SANLOG)
             env.pop("HAKORC", None); env.pop("XDG_CONFIG_HOME", None); env.pop("COLORTERM", None)
             env.update(env_extra or {})
@@ -69,12 +72,19 @@ class Run:
             self.pump(0.05)
             p, st = os.waitpid(self.pid, os.WNOHANG)
             if p: return st
-        os.kill(self.pid, signal.SIGKILL); os.waitpid(self.pid, 0); return None
+        os.kill(self.pid, signal.SIGKILL); os.close(self.fd)   # closed first: a Mac waits 0.6 s for unread output
+        os.waitpid(self.pid, 0); return None
+
+def with_fake_hako():
+    """hake with tools/fakehako.py beside it, as the hako its code pane starts"""
+    bindir = os.path.join(WORK, "bin"); os.makedirs(bindir, exist_ok=True)
+    shutil.copy2(HAKE, os.path.join(bindir, "hake")); shutil.copy2(os.path.join(HERE, "fakehako.py"), os.path.join(bindir, "hako"))
+    return os.path.join(bindir, "hake")
 
 def rc(): return open(os.path.join(HOME, ".hakorc")).read()
 def proj(name): return open(os.path.join(PROJ, name)).read()
 
-def main():
+def first():
     print("1  the start screen and the terminal theme")
     fresh()
     r = Run()
@@ -152,6 +162,8 @@ def main():
     check(r.wait_for("hi-42"), ":console runs a line in the project dir", r)
     r.keys("\x1b[A"); r.pump(0.2)
     check("$ echo hi-$((40+2))" in r.text(), "up recalls the last line", r)
+    r.keys("\x15echo \u00f1and\u00fa\u00e9\x7f-$((40+2))\r")
+    check(r.wait_for(" \u00f1and\u00fa-42"), "accented letters are typed there, backspace takes one whole", r)
     r.keys("\x15exit\r"); r.keys(":q!\r"); r.done()
     if sys.platform == "darwin":
         fresh("console_sandbox=1\n", "word_wrap=1\n")   # a project rc too: it once freed the sandbox root
@@ -175,10 +187,7 @@ def main():
 
     print("7  the code pane: hako's commands as a menu")
     fresh()
-    bindir = os.path.join(WORK, "bin"); os.makedirs(bindir, exist_ok=True)
-    shutil.copy2(HAKE, os.path.join(bindir, "hake")); shutil.copy2(os.path.join(HERE, "fakehako.py"), os.path.join(bindir, "hako"))
-    global ROWS
-    r = Run("r.txt", binary=os.path.join(bindir, "hake"))
+    r = Run("r.txt", binary=with_fake_hako())
     r.keys(":rei\r"); r.pump(1.0); r.keys("\x17r")
     check(r.wait_for("notes"), "the chat's name shows in the pane header", r)
     words = "alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima".split()
@@ -189,6 +198,7 @@ def main():
     check(":theme" not in r.text() and ":th" in r.text(), "esc closes the menu and keeps the line", r)
     r.keys("\x1b"); r.keys("\x17w"); r.keys(":q!\r"); r.done()
 
+def second():
     print("8  vim: f t ; , and df, macros, gcc, >> <<, ~, zt, the selection's gc o >")
     fresh()
     open(os.path.join(PROJ, "v.c"), "w").write("foo(bar, baz);\na1 a2 a3\nabc\nint x;\nint y;\n" +
@@ -263,7 +273,7 @@ def main():
     print("11  code inside edit: ctrl-] takes the selection along, once, and goes back")
     fresh()
     open(os.path.join(PROJ, "k.c"), "w").write("int SELECTED_TEXT = 1;\nint other;\n")
-    r = Run("k.c", binary=os.path.join(bindir, "hake"))
+    r = Run("k.c", binary=with_fake_hako())
     r.keys("V\x1d"); r.pump(1.0)
     check(r.wait_for("with k.c line 1"), "V then ctrl-] opens code with the line named over the input", r)
     check(" code " in r.screen.display[0], "the pane is called code", r)
@@ -271,6 +281,8 @@ def main():
     check(r.wait_for("ATTACH_OK"), "the selection goes with the next prompt, fenced as c", r)
     r.keys("iATTACH_AGAIN\x1b"); r.keys("\r")
     check(r.wait_for("ATTACH_GONE"), "and only with that one", r)
+    r.keys("ini\u00f1\u00e9\x7f"); os.write(r.fd, LEFT.encode()); r.keys("X\x1b"); r.keys("\r")
+    check(r.wait_for("\u203a niX\u00f1"), "backspace and the arrows take an accented letter whole there", r)
     r.keys("\x1d"); r.keys("dd:w\r")
     check(proj("k.c") == "int other;\n", "ctrl-] from code goes back to the file %r" % proj("k.c"), r)
     r.keys(":q code\r"); r.keys(":q!\r"); r.done()
@@ -325,6 +337,114 @@ def main():
     r.keys("ALOST\x1b"); r.keys(":qa!\r")
     check(r.done() is not None and "LOST" not in proj("a.c"), ":qa! leaves without writing")
 
+# what is asked, the file, the keys, what :wq leaves in it (and in g.txt), what the screen says before.
+# Real Vim 9.1 leaves the same files but for three: it has :sort, its u after gc takes back only the last
+# line asked about, and its n then looks for what :s did.
+ESC, LEFT, RIGHT, DOWN = "\x1b", "\x1b[D", "\x1b[C", "\x1b[B"
+DEL, HOME_KEY, END_KEY = "\x1b[3~", "\x1b[H", "\x1b[F"
+PASTED = "\x1b[200~PASTED\x1b[201~"
+FOUR, NUM, TWICE = "one\ntwo\nthree\nfour\n", "a1 a2\na3\na4 a5\n", "a a\na a\na a\n"
+EDITS = [
+    ("v d, then u: it is back, and the cursor where it began", "one two three\n", ["wvlldux"], "one wo three\n"),
+    ("u takes back the selection alone, not the x just before it", FOUR, ["xjvldu"], "ne\ntwo\nthree\nfour\n"),
+    ("nor does the x just after it go with it", FOUR, ["vldjxu"], "e\ntwo\nthree\nfour\n"),
+    ("V j x, then u", FOUR, ["Vjxu"], FOUR),
+    ("v c, typed at a person's pace: one u for all of it", FOUR, ["vllc", 2.2, "NEW", 2.2, ESC, "u"], FOUR),
+    ("cw at that pace too", FOUR, ["cw", 2.2, "NEW", 2.2, ESC, "u"], FOUR),
+    ("v c and a paste: one u", FOUR, ["vllc", PASTED, "X", ESC, "u"], FOUR),
+    ("the cursor moved while typing begins a new step", FOUR, ["iAB", LEFT, "C", ESC, "u"], "ABone\ntwo\nthree\nfour\n"),
+    ("a macro that cuts is one u", "abcd\n" * 4, ["qavlxjq", "2@a", "u"], "cd\n" + "abcd\n" * 3),
+    ("V j d takes the lines, no empty one stays", FOUR, ["Vjd"], "three\nfour\n"),
+    ("V j c leaves one to type on", FOUR, ["VjcNEW", ESC], "NEW\nthree\nfour\n"),
+    ("V k d, made upward", FOUR, ["jjVkd"], "one\nfour\n"),
+    ("no letter is cut in half: v over two lines, d", "a\u00f1b\nc\u00f1d\n", ["lvjd"], "ad\n"),
+    ("nor by c", "a\u00f1b\nc\u00f1d\n", ["lvjcX", ESC], "aXd\n"),
+    ("nor by y", "a\u00f1\n", ["vly$p"], "a\u00f1a\u00f1\n"),
+    ("from an empty line the rest of the last one stays", "\nabcdef\nz\n", ["vjlld"], "def\nz\n"),
+    ("an empty line inside goes along, d and p", "a\n\nb\nz\n", ["Vjjdp"], "z\na\n\nb\n"),
+    ("d in an empty file", "", ["vdiX", ESC], "X\n"),
+    ("yyp leaves no empty line", "one\ntwo\n", ["yyp"], "one\none\ntwo\n"),
+    ("nor does 2P, in order", "a\nb\nc\n", ["2yyG2P"], "a\nb\na\nb\na\nb\nc\n"),
+    ("3p puts letters side by side, whole ones", "\u00f1bc\n", ["vly03p"], "\u00f1\u00f1b\u00f1b\u00f1bbc\n"),
+    ("Home and End move while typing", "abc\n", ["A", HOME_KEY, "X", END_KEY, "Y", ESC], "XabcY\n"),
+    ("Del at the very end takes nothing", "abc\n", ["A", DEL, ESC], "abc\n"),
+    ("r with an accented letter", "abc\n", ["r\u00f1"], "\u00f1bc\n"),
+    ("f, ; and t with one", "a\u00f1b\u00f1c\u00f1\n", ["f\u00f1;x", "0t\u00f1x"], "\u00f1bc\u00f1\n"),
+    ("t , and ; stop at the start of the letter before", "ni\u00f1, y\u00f1,\n", ["t,x;x"], "ni, y,\n"),
+    (":s with one, backspace takes one whole", "a\u00f1o ni\u00f1o\n", [":s/\u00f1\u00e9\x7f/N/g\r"], "aNo niNo\n"),
+    ("/ with one", "xx\nni\u00f1o\n", ["/\u00f1o\r", "x"], "xx\nnio\n"),
+    ("V j : opens the line on them", FOUR, ["jVj:"], FOUR, None, ":'<,'>"),
+    (":w NAME writes them, this file stays", FOUR, ["jVj:w g.txt\r"], FOUR, "two\nthree\n", "2 lines written to g.txt"),
+    ("not over a file that is there", FOUR, ["Vj:w g.txt\r", "GV:w g.txt\r"], FOUR, "one\ntwo\n", "g.txt is there already"),
+    ("but with w!", FOUR, ["Vj:w g.txt\r", "GV:w! g.txt\r"], FOUR, "four\n"),
+    (":d", FOUR, ["jVj:d\r"], "one\nfour\n"),
+    (":d, u", FOUR, ["jVj:d\ru"], FOUR),
+    (":d from a v made upward, p", FOUR, ["jjlvk:d\rp"], "one\nfour\ntwo\nthree\n"),
+    (":s on them alone", TWICE, ["jVj:s/a/b/\r"], "a a\nb a\nb a\n"),
+    (":s with g, u", TWICE, ["jVj:s/a/b/g\ru"], TWICE),
+    (":s with gc", TWICE, ["jV:s/a/b/gc\rny"], "a a\na b\na a\n"),
+    ("esc on that line", FOUR, ["jVj:", ESC, "x"], "one\nwo\nthree\nfour\n"),
+    ("any other command changes nothing and says so", FOUR, ["jVj:sort\r"], FOUR, None, "Not for selected lines: sort"),
+    (":%s with gc asks at each", NUM, [":%s/a/b/gc\r"], NUM, None, "Replace this one?"),
+    ("y, n and q", NUM, [":%s/a/b/gc\rynq"], "b1 a2\na3\na4 a5\n", None, "1 substitution"),
+    ("n, then a for the rest", NUM, [":%s/a/b/gc\rna"], "a1 b2\nb3\nb4 b5\n"),
+    ("without g the first of a line", NUM, [":%s/a/b/c\ryny"], "b1 a2\na3\nb4 a5\n"),
+    ("another key asks again, esc ends it", NUM, [":%s/a/b/gc\rz \ry", ESC], "b1 a2\na3\na4 a5\n"),
+    ("what is put in is not asked about", "aa\n", [":s/a/aa/gc\ryy"], "aaaa\n"),
+    ("one u for all of it", NUM, [":%s/a/b/gc\ry", 1.2, "yyyy", 1.2, "u"], NUM),
+    ("a search of yours stays", NUM, ["/a4\r", ":%s/a/b/gc\rq", "ggnx"], "a1 a2\na3\n4 a5\n"),
+    ("nano, ^T: y, n and q", NUM, ["\x14%s/a/b/gc\rynq"], "b1 a2\na3\na4 a5\n"),
+    ("nano: a, then M-U", NUM, ["\x14%s/a/b/gc\rna", ESC + "u"], NUM),
+    ("nano, ^\\: Y, N and ^C", NUM, ["\x1ca\rb\rYN\x03"], "b1 a2\na3\na4 a5\n", None, "Replaced 1 occurrence"),
+    ("nano, long lines cut off: down stops at a whole letter", "ab\u00f1x\na\u00f1bx\n", ["\x14set nowrap\r", RIGHT, RIGHT, DOWN, "X"],
+     "ab\u00f1x\naX\u00f1bx\n"),
+    ("nano: accented letters are typed, backspace takes one whole", "abc\n", ["\u00f1\u00e9 \u65e5\u672c\x7f"], "\u00f1\u00e9 \u65e5abc\n"),
+    ("nano, ^W and ^\\ find one", "xx\nni\u00f1o\n", ["\x17\u00f1\rX", "\x1c\rN\r", "a"], "xx\nniXNo\n"),
+    ("emacs: accented letters are typed, backspace takes one whole", "abc\n", ["\u00f1\u00e9 \u65e5\u672c\x7f"], "\u00f1\u00e9 \u65e5abc\n"),
+    ("emacs, C-s finds one, backspace takes one whole", "xx\nni\u00f1o\n", ["\x13\u00f1\u00e9\x7f\rX"], "xx\nniX\u00f1o\n"),
+    ("emacs, M-x: y, n and q", NUM, [ESC + "x", "%s/a/b/gc\rynq"], "b1 a2\na3\na4 a5\n"),
+    ("emacs: a, then C-/", NUM, [ESC + "x", "%s/a/b/gc\rna\x1f"], NUM),
+    ("emacs, M-%: y, n and enter", NUM, [ESC + "%", "a\rb\ryn\r"], "b1 a2\na3\na4 a5\n", None, "Replaced 1 occurrence"),
+]
+
+def edit(row):
+    what, text, keys, want, other, says = row + (None,) * (6 - len(row))
+    d = tempfile.mkdtemp(dir=WORK)
+    open(os.path.join(d, "f.txt"), "w", encoding="utf-8").write(text)
+    mode = what.split()[0].strip(",:")
+    r = Run(*(["--" + mode] if mode in ("nano", "emacs") else []), "f.txt", cwd=d)
+    def send(k):
+        try: os.write(r.fd, k.encode())
+        except OSError: return                    # hake is gone: what it left says so
+        r.pump(0.2 if k == ESC else 0.03)
+    for k in keys:
+        if isinstance(k, float): r.pump(k)
+        else:
+            for c in [k] if k[0] == ESC else k: send(c)
+    said = r.wait_for(says) if says else True
+    left = r.screen.display[:]
+    for k in {"nano": ["\x0f", "\r", "\x18"], "emacs": ["\x18", "\x13", "\x18", "\x03"]}.get(mode, [ESC, ESC] + list(":wq\r")): send(k)
+    ended = r.done(8) is not None
+    def held(n):
+        n = os.path.join(d, n)
+        return open(n, encoding="utf-8", errors="backslashreplace").read() if os.path.exists(n) else None
+    return ended and said and (held("f.txt"), held("g.txt")) == (want, other), "%s %r%s" % (
+        what, held("f.txt"), "" if held("g.txt") is None else " and %r" % held("g.txt")), left, "\ufffd" in r.raw.decode("utf-8", "replace")
+
+def third():
+    print("14  a selection: cut and undone, : for its lines; :s asks at each, and letters are whole, in every key mode")
+    halves = []
+    with ThreadPoolExecutor(6) as pool:
+        for good, what, left, half in pool.map(edit, EDITS):
+            check(good, what)
+            if not good: print("\n".join("       " + l.rstrip()[:100] for l in left if l.strip(" ~")))
+            if half: halves.append(what)
+    check(not halves, "the terminal never gets half a letter, typed ones too %s" % (halves or ""))
+
+def main():
+    part = sys.argv[2] if len(sys.argv) > 2 else ""
+    for n, run in (("1", first), ("2", second), ("3", third)):
+        if part in ("", n): run()
     reports = [p for p in glob.glob(SANLOG + "*") if os.path.getsize(p)]
     for p in reports: print(open(p).read()[:3000])
     check(not reports, "no sanitizer reports")

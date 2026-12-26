@@ -14,10 +14,6 @@ on:
 permissions:
   contents: write
 
-# no AppleDouble ._ files in the macOS tarballs
-env:
-  COPYFILE_DISABLE: 1
-
 jobs:
   build:
     name: build (${{ matrix.name }})
@@ -39,13 +35,6 @@ jobs:
             artifact: hake-linux-arm64.tar.gz
             staging: hake-linux-arm64
             sha: hake-linux-arm64.sha256
-
-          - name: macos-universal
-            os: macos-latest
-            platform: macos
-            artifact: hake-macos-universal.tar.gz
-            staging: hake-macos-universal
-            sha: hake-macos-universal.sha256
 
           - name: windows-x86_64
             os: windows-latest
@@ -74,18 +63,6 @@ jobs:
           [ -f icon/hake.png ] && cp icon/hake.png ${{ matrix.staging }}/ || true
           tar czf ${{ matrix.artifact }} ${{ matrix.staging }}
           (cd ${{ matrix.staging }} && sha256sum hake > ../${{ matrix.sha }})
-
-      - name: Build (macos universal2)
-        if: matrix.platform == 'macos'
-        run: |
-          make UNIVERSAL=1 BUNDLE_HAKO=0
-          ./hake --version
-          file hake
-          mkdir -p ${{ matrix.staging }}
-          cp hake README.md LICENSE ${{ matrix.staging }}/
-          [ -f icon/hake.icns ] && cp icon/hake.icns ${{ matrix.staging }}/ || true
-          tar czf ${{ matrix.artifact }} ${{ matrix.staging }}
-          (cd ${{ matrix.staging }} && shasum -a 256 hake > ../${{ matrix.sha }})
 
       - name: Set up MSYS2
         if: matrix.platform == 'windows'
@@ -173,11 +150,48 @@ jobs:
             hake-freebsd-x86_64.sha256
           if-no-files-found: error
 
+  # macOS on Linux, as hako-code's and the engine's: zig cross-builds both slices for the
+  # oldest macOS chosen (11 on Apple silicon, 10.15 on Intel) and tools/macfat.py joins
+  # them as lipo would. No job here runs on a Mac: GitHub had none for hako-code v0.4.9.
+  # The zig release is pinned by its sha256 from ziglang.org/download.
+  build-macos:
+    name: build (macos-universal)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up zig 0.17.0
+        run: |
+          curl -fsSL https://ziglang.org/download/0.17.0/zig-x86_64-linux-0.17.0.tar.xz -o zig.tar.xz
+          echo "1cbe9df9f27e6b78d14ccbca43b6703a404ef79ef1c463de901d7f088d4e2026  zig.tar.xz" | sha256sum -c -
+          tar -xJf zig.tar.xz && rm zig.tar.xz
+          echo "$PWD/zig-x86_64-linux-0.17.0" >> "$GITHUB_PATH"
+
+      - name: Build hake (universal)
+        run: |
+          sh tools/macos-zig.sh hake
+          file hake
+          python3 -c "import struct; d=open('hake','rb').read(8); assert struct.unpack('>II', d) == (0xcafebabe, 2), d"
+          mkdir -p hake-macos-universal
+          cp hake README.md LICENSE hake-macos-universal/
+          [ -f icon/hake.icns ] && cp icon/hake.icns hake-macos-universal/ || true
+          tar czf hake-macos-universal.tar.gz hake-macos-universal
+          (cd hake-macos-universal && sha256sum hake > ../hake-macos-universal.sha256)
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-universal
+          path: |
+            hake-macos-universal.tar.gz
+            hake-macos-universal.sha256
+          if-no-files-found: error
+
   release:
     name: publish release
-    needs: [build, build-freebsd]
+    needs: [build, build-macos, build-freebsd]
     runs-on: ubuntu-latest
-    if: always() && needs.build.result == 'success'
+    if: always() && needs.build.result == 'success' && needs.build-macos.result == 'success'
     steps:
       - uses: actions/checkout@v4
 

@@ -18,7 +18,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 				
 /*** includes ***/
-#define HAKE_VERSION "0.2.3"
+#define HAKE_VERSION "0.2.4"
 
 /* POSIX + BSD names (popen, strdup, getline, st_mtim ...) under a strict -std=c99 */
 #if !defined(_WIN32)
@@ -131,9 +131,11 @@ const char *HAKE_HELP_TEXT =
 	"  -h, --help               this help\n"
 	"  -v, --version            version\n\n"
 	"Commands (every key mode; nano ^T, emacs M-x):\n"
-	"  :w [file]  :q  :q!  :wq  :e <file|dir>  :<line>  :s/a/b/g  :%s/a/b/g\n"
+	"  :w [file]  :q  :q!  :wq  :e <file|dir>  :<line>\n"
+	"  :s/a/b/g   on this line, :%s on every line; :%s/a/b/gc asks at each (y n a q)\n"
 	"  :sp :vs    split          :kami        the file explorer\n"
-	"  :code      hako-code beside the file (ctrl-] in every key mode, and back)\n"
+	"  :code      hako-code beside the file (ctrl-] in every key mode, and back;\n"
+	"             ctrl-c there stops a running turn)\n"
 	"  :console   a shell pane (console_sandbox=1 boxes it)\n"
 	"  :build :test :run [cmd]   the runner pane; ]e [e jump to errors\n"
 	"  :!cmd      output in a popup\n"
@@ -153,6 +155,7 @@ const char *HAKE_HELP_TEXT =
 	"  zz zt zb           scroll to     Ctrl-D Ctrl-U half a page\n"
 	"  Ctrl-F Ctrl-B      page          Ctrl-O Tab    jump list\n"
 	"  v then o > < gc    other end, indent, comment the selection\n"
+	"  v then :           its lines: :w NAME writes them, :s/a/b/g, :d\n"
 	"  Ctrl-W s v w c 1-9 r k          windows\n"
 	"  Ctrl-]             code, with the selection; again to come back\n"
 	"  ]c [c              next, previous of code's changes (marked in the gutter)\n"
@@ -409,6 +412,8 @@ typedef struct aiData {
 	int input_pending;         /* hako asked for a value (input_request): the next line answers it */
 	int input_hidden;          /* and it is a secret: drawn as *, never in the transcript */
 	char *queued;              /* typed while a turn runs: sent as one prompt when it ends */
+	int stopping;              /* ctrl-c: hako was told to stop, and the turn is not over yet */
+	time_t stopped_at;         /* when it was over: a ctrl-c too many just after does nothing */
 	char *attach;              /* ctrl-] from a file: the selection, or where the cursor was; goes with the next prompt */
 	char attach_label[96];     /* drawn over the input: "main.c 10-24" */
 } aiData;
@@ -591,6 +596,7 @@ struct editorConfig {
 	int hako_protocol;
 	char hako_session_name[64];
 	int hako_remote;
+	int hako_stops;           /* it takes a stop while a turn runs (0.4.9 on; one before that ended every later turn too) */
 	char hako_usage[48];      /* the plan's fullest limit ("5h 31%"), when hako's usage_bar is on */
 
 	int auto_indent;
@@ -657,8 +663,8 @@ void editorSaveState(void);
 void editorUndo(void);
 void editorRedo(void);
 void editorYankVisualSelection(void);
-void editorDeleteVisualSelection(void);
-void editorGetVisualSelection(int *start_x, int *start_y, int *end_x, int *end_y);
+void editorDeleteVisualSelection(int change);
+int editorGetVisualSelection(int *start_x, int *start_y, int *end_x, int *end_y);
 void editorHandlePaste(const char *text, int len);
 void editorScroll(void);
 void editorDrawRows(struct abuf *ab);
@@ -714,6 +720,7 @@ static int hakoLaunch(aiData *data);
 static void hakoShutdown(void);
 #define HAKE_TOOL_RESULT_LINES 10   /* tool output rows shown in the Rei pane */
 static void hakoSendLine(const char *json);
+static int  aiStop(aiData *data);
 static void hakoJsonEsc(const char *src, char *dst, int dsz);
 static void hakoInstallOrUpdate(aiData *data, int update);
 static void hakoHandleEvent(aiData *data, const char *line);
@@ -2413,7 +2420,7 @@ void enableRawMode() {
 	raw.c_cc[VMIN] = 0;
 	raw.c_cc[VTIME] = 1;
 
-	if (tcsetattr(STDIN_FILENO, TCSAFLUSH, &raw) == -1) die("tcsetattr");
+	if (tcsetattr(STDIN_FILENO, TCSADRAIN, &raw) == -1) die("tcsetattr");   /* not FLUSH: it drops what was typed while hake started */
 
 	if (write(STDOUT_FILENO, "\x1b[?1049h", 8) < 0) {}
 	hkCursorShapeNow();   /* a terminal's own default can be no cursor at all (iSh): the mode's shape from the start */
@@ -2686,6 +2693,13 @@ int utf8_prev_char(const char *s, int pos) {
 	return pos;
 }
 
+/* bytes a to b out of a line being typed, the cursor to a */
+static void hkLineCut(char *s, int *len, int *cur, int a, int b) {
+	memmove(s + a, s + b, *len - b + 1);
+	*len -= b - a;
+	*cur = a;
+}
+
 static int utf8_display_width(const char *s) {
 	if (!s) return 0;
 	int col = 0;
@@ -2705,16 +2719,18 @@ static int hkReiWrap(const char *s, int w, int sub, int *out_off, int *out_len, 
 	int n = s ? (int)strlen(s) : 0, i = 0, rows = 0;
 	if (w < 1) w = 1;
 	do {
-		int j = i, c = 0, sp = -1, sp_c = 0;
+		int j = i, c = 0, sp = -1, sp_c = 0, ink = 0;
 		while (j < n) {
 			int cw = utf8_char_width(s, j);
 			if (c + cw > w && c > 0) break;
-			if (s[j] == ' ') { sp = j; sp_c = c; }
+			if (s[j] != ' ') ink = 1;
+			else if (ink) { sp = j; sp_c = c; }          /* not at the indent: a long path had an empty row over it */
 			c += cw;
 			j = utf8_next_char(s, j, n);
 		}
 		int end = j, cols = c, next = j;
-		if (j < n && sp > i) { end = sp; cols = sp_c; next = sp + 1; }
+		if (j < n && s[j] == ' ') next = j + 1;              /* the last word fits to the edge */
+		else if (j < n && sp > i) { end = sp; cols = sp_c; next = sp + 1; }
 		if (rows == sub) {
 			if (out_off) *out_off = i;
 			if (out_len) *out_len = end - i;
@@ -4396,11 +4412,7 @@ void editorMoveCursor(int key) {
 		break;
 	}
 
-	row = (pane->cy >= pane->numrows) ? NULL : &pane->row[pane->cy];
-	int rowlen = row ? row->size : 0;
-	if (pane->cx > rowlen) {
-		pane->cx = rowlen;
-	}
+	hkClampCursor(pane);
 }
 
 /*** scrolling ***/
@@ -4504,142 +4516,80 @@ int editorIsInVisualSelection(int row, int col) {
 	return 1;
 }
 
-void editorGetVisualSelection(int *start_x, int *start_y, int *end_x, int *end_y) {
-	editorPane *pane = E.active_pane;
-	if (!pane || pane->type != PANE_EDITOR) return;
+static char *hkRangeText(editorPane *p, int sy, int sx, int ey, int ex, int *len);
+static void hkDeleteRange(editorPane *p, int sy, int sx, int ey, int ex);
+static void hkYankLinesToReg(editorPane *pane, int n, int is_yank);
+static void hkDeleteLines(editorPane *p, int n);
 
+/* The selection, top to bottom whichever way it was made. end_x is just past its last letter, which can
+   be more than one byte; whole lines (V) end with the last one's text. 0 in an empty buffer. */
+int editorGetVisualSelection(int *start_x, int *start_y, int *end_x, int *end_y) {
+	editorPane *pane = E.active_pane;
+	if (!pane || pane->type != PANE_EDITOR || !pane->numrows) return 0;
+
+	int ax = pane->visual_anchor_x, ay = MIN(pane->visual_anchor_y, pane->numrows - 1);
+	int cx = pane->cx, cy = MIN(pane->cy, pane->numrows - 1);
+	int down = ay < cy || (ay == cy && ax <= cx);
+	*start_x = down ? ax : cx;
+	*start_y = down ? ay : cy;
+	*end_x = down ? cx : ax;
+	*end_y = down ? cy : ay;
+
+	erow *last = &pane->row[*end_y];
 	if (E.mode == MODE_VISUAL_LINE) {
 		*start_x = 0;
-		*start_y = pane->visual_anchor_y;
-		*end_x = (pane->cy < pane->numrows) ? pane->row[pane->cy].size - 1 : 0;
-		if (*end_x < 0) *end_x = 0;
-		*end_y = pane->cy;
+		*end_x = last->size;
 	} else {
-		*start_x = pane->visual_anchor_x;
-		*start_y = pane->visual_anchor_y;
-		*end_x = pane->cx;
-		*end_y = pane->cy;
+		*start_x = MIN(*start_x, pane->row[*start_y].size);
+		*end_x = *end_x < last->size ? utf8_next_char(last->chars, *end_x, last->size) : last->size;
 	}
-
-	if (*start_y > *end_y || (*start_y == *end_y && *start_x > *end_x)) {
-		int tmp;
-		tmp = *start_x; *start_x = *end_x; *end_x = tmp;
-		tmp = *start_y; *start_y = *end_y; *end_y = tmp;
-	}
-
-	if (*end_y < pane->numrows && *end_x >= pane->row[*end_y].size) {
-		*end_x = pane->row[*end_y].size - 1;
-		if (*end_x < 0) *end_x = 0;
-	}
+	return 1;
 }
 
 void editorYankVisualSelection() {
 	editorPane *pane = E.active_pane;
-	if (!pane || pane->type != PANE_EDITOR) return;
+	int start_x, start_y, end_x, end_y, len = 0;
+	if (!editorGetVisualSelection(&start_x, &start_y, &end_x, &end_y)) return;
 
-	int start_x, start_y, end_x, end_y;
-	editorGetVisualSelection(&start_x, &start_y, &end_x, &end_y);
-
-	int total_len = 0;
-	int is_line_mode = (E.mode == MODE_VISUAL_LINE);
-	
-	for (int y = start_y; y <= end_y; y++) {
-		if (y >= pane->numrows) break;
-
-		int row_start = (y == start_y && !is_line_mode) ? start_x : 0;
-		int row_end = (y == end_y && !is_line_mode) ? end_x : pane->row[y].size - 1;
-
-		if (row_start <= row_end) {
-			total_len += row_end - row_start + 1;
-			if (y < end_y || is_line_mode) total_len++;
-		}
-	}
-
-	if (total_len == 0) return;
-
-	char *buffer = malloc(total_len + 1);
-	char *p = buffer;
-	
-	for (int y = start_y; y <= end_y; y++) {
-		if (y >= pane->numrows) break;
-
-		int row_start = (y == start_y && !is_line_mode) ? start_x : 0;
-		int row_end = (y == end_y && !is_line_mode) ? end_x : pane->row[y].size - 1;
-
-		if (row_start <= row_end && row_start < pane->row[y].size) {
-			int len = row_end - row_start + 1;
-			if (row_end >= pane->row[y].size) len = pane->row[y].size - row_start;
-
-			memcpy(p, &pane->row[y].chars[row_start], len);
-			p += len;
-
-			if (y < end_y || is_line_mode) {
-				*p++ = '\n';
-			}
-		}
-	}
-	*p = '\0';
-
-	hkSetRegister(E.hk.pending_reg, buffer, p - buffer, is_line_mode, 1);
-	E.hk.pending_reg = 0;
-	free(buffer);
-
-	int lines = end_y - start_y + 1;
-	if (lines > 1) {
-		editorSetStatusMessage("%d lines yanked", lines);
+	if (E.mode == MODE_VISUAL_LINE) {
+		int cy = pane->cy;
+		pane->cy = start_y;
+		hkYankLinesToReg(pane, end_y - start_y + 1, 1);
+		pane->cy = cy;
 	} else {
-		editorSetStatusMessage("Yanked %d characters", total_len);
+		char *text = hkRangeText(pane, start_y, start_x, end_y, end_x, &len);
+		if (len) hkSetRegister(E.hk.pending_reg, text, len, 0, 1);
+		free(text);
 	}
+	E.hk.pending_reg = 0;
 }
 
-void editorDeleteVisualSelection() {
+/* d and x (change 0) or c on a selection: into the register, then gone, one undo step by itself.
+   d takes whole lines (V) away; c leaves an empty one to type on. */
+void editorDeleteVisualSelection(int change) {
 	editorPane *pane = E.active_pane;
-	if (!pane || pane->type != PANE_EDITOR) return;
+	int start_x, start_y, end_x, end_y, len = 0;
+	if (!editorGetVisualSelection(&start_x, &start_y, &end_x, &end_y)) return;
 
-	int start_x, start_y, end_x, end_y;
-	editorGetVisualSelection(&start_x, &start_y, &end_x, &end_y);
-
-	editorYankVisualSelection();
-
-	if (start_y == end_y) {
-		erow *r = &pane->row[start_y];
-		if (start_x < r->size) {             /* one range, to the end of the last character */
-			int stop = end_x < r->size ? utf8_next_char(r->chars, end_x, r->size) : r->size;
-			memmove(&r->chars[start_x], &r->chars[stop], r->size - stop + 1);
-			r->size -= stop - start_x;
-			editorUpdateRow(r);
-			pane->dirty++;
-		}
-	} else {
-		if (start_x < pane->row[start_y].size) {
-			pane->row[start_y].size = start_x;
-			pane->row[start_y].chars[start_x] = '\0';
-
-			if (end_x + 1 < pane->row[end_y].size) {
-				editorRowAppendString(&pane->row[start_y],
-					&pane->row[end_y].chars[end_x + 1],
-					pane->row[end_y].size - end_x - 1);
-			}
-			editorUpdateRow(&pane->row[start_y]);
-		}
-
-		for (int i = 0; i < end_y - start_y; i++) {
-			editorDelRow(start_y + 1);
-		}
-	}
-
-	pane->cy = start_y;
+	int whole = E.mode == MODE_VISUAL_LINE;
+	if (!whole && !change && start_y == end_y && start_x == end_x) return;
+	pane->cy = start_y;                          /* where u puts the cursor back, as in Vim */
 	pane->cx = start_x;
+	hkSaveStateAt(1);
 
-	int deleted_lines = end_y - start_y + 1;
-	if (E.mode == MODE_VISUAL_LINE) {
-		editorSetStatusMessage("%d line%s deleted", deleted_lines, deleted_lines == 1 ? "" : "s");
-	} else if (start_y == end_y) {
-		int chars = end_x - start_x + 1;
-		editorSetStatusMessage("%d char%s deleted", chars, chars == 1 ? "" : "s");
-	} else {
-		editorSetStatusMessage("%d line%s deleted", deleted_lines, deleted_lines == 1 ? "" : "s");
+	if (whole && !change) {
+		hkDeleteLines(pane, end_y - start_y + 1);
+		return;
 	}
+	if (whole) {
+		hkYankLinesToReg(pane, end_y - start_y + 1, 0);
+	} else {
+		char *text = hkRangeText(pane, start_y, start_x, end_y, end_x, &len);
+		if (len) hkSetRegister(E.hk.pending_reg, text, len, 0, 0);
+		free(text);
+	}
+	E.hk.pending_reg = 0;
+	hkDeleteRange(pane, start_y, start_x, end_y, end_x);
 }
 
 /*** undo/redo ***/
@@ -4738,10 +4688,27 @@ static void hkTrimStack(undoState **stack, int *size) {
 
 void editorSaveState() { hkSaveStateAt(0); }
 
-/* force: a step of its own even right after another (code's change on disk, so one u takes it back) */
+/* Vim's insert mode is one step with the command that opened it (cw, o, c on a selection), however long
+   the typing takes, until the cursor is moved by hand. This is where it last left the cursor. */
+static struct { editorPane *pane; int x, y; } hk_typed;
+
+static void hkTypedHere(editorPane *p) {
+	hk_typed.pane = p;
+	if (p) { hk_typed.x = p->cx; hk_typed.y = p->cy; }
+}
+
+static int hkTypesOn(editorPane *p) {
+	return p && hk_typed.pane == p && hk_typed.x == p->cx && hk_typed.y == p->cy && p->undo_stack;
+}
+
+static int *hk_play;                /* the keys of a macro being played, see editorReadKey */
+
+/* force: a step of its own, joined neither to the change just before it nor to the next one, so one u
+   takes back that and nothing else (code's change on disk, a selection cut, a :s). A macro is one step. */
 static void hkSaveStateAt(int force) {
 	editorPane *pane = E.active_pane;
 	if (!pane || pane->type != PANE_EDITOR) return;
+	if (hk_play) force = 0;
 
 	if (!force && pane->undo_stack && pane->undo_stack->timestamp >= time(NULL) - 1) {
 		return;
@@ -4752,6 +4719,7 @@ static void hkSaveStateAt(int force) {
 
 	undoState *state = editorCreateUndoState();
 	if (!state) return;
+	if (force) { state->timestamp = 0; hkTypedHere(NULL); }
 
 	state->next = pane->undo_stack;
 	pane->undo_stack = state;
@@ -5077,6 +5045,28 @@ void editorOpen(char *filename) {
 	if (!pane->disk_base) pane->disk_base = calloc(1, 1);
 }
 
+/* The whole of buf into path: 1 when all of it is there, else 0 and errno. Written first, truncated
+   after, so a failed or short write never leaves the file emptied. over 0: only a file that is new. */
+static int hkWriteFile(const char *path, const char *buf, int len, int over) {
+	int fd = open(path, O_RDWR | O_CREAT | (over ? 0 : O_EXCL), 0644);
+	if (fd < 0) return 0;
+	int off = 0;
+	while (off < len) {
+		ssize_t w = write(fd, buf + off, len - off);
+		if (w < 0 && errno == EINTR) continue;
+		if (w <= 0) break;
+		off += (int)w;
+	}
+	int ok = off == len && ftruncate(fd, len) != -1;
+#ifndef _WIN32
+	if (ok) fsync(fd);
+#endif
+	int keep = errno;
+	close(fd);
+	errno = keep;
+	return ok;
+}
+
 void editorSave(int force) {
 	editorPane *pane = E.active_pane;
 	if (!pane || pane->type != PANE_EDITOR) return;
@@ -5104,34 +5094,15 @@ void editorSave(int force) {
 	int len;
 	char *buf = editorRowsToString(&len);
 
-	/* Write first, truncate after: a failed or short write must not leave the
-	   file emptied. */
-	int fd = open(pane->filename, O_RDWR | O_CREAT, 0644);
-	if (fd != -1) {
-		int off = 0;
-		while (off < len) {
-			ssize_t w = write(fd, buf + off, len - off);
-			if (w < 0 && errno == EINTR) continue;
-			if (w <= 0) break;
-			off += (int)w;
-		}
-		if (off == len && ftruncate(fd, len) != -1) {
-#ifndef _WIN32
-			fsync(fd);
-#endif
-			close(fd);
-			free(pane->disk_base);
-			pane->disk_base = buf; pane->disk_base_len = len;   /* what the disk holds now */
-			pane->disk_tried = 0;
-			pane->dirty = 0;
-			pane->file_mtime = hkFileMtime(pane->filename);
-			pane->disk_warned = 0;
-			editorSetStatusMessage("%d bytes written to disk", len);
-			return;
-		}
-		int keep = errno;
-		close(fd);
-		errno = keep;
+	if (hkWriteFile(pane->filename, buf, len, 1)) {
+		free(pane->disk_base);
+		pane->disk_base = buf; pane->disk_base_len = len;   /* what the disk holds now */
+		pane->disk_tried = 0;
+		pane->dirty = 0;
+		pane->file_mtime = hkFileMtime(pane->filename);
+		pane->disk_warned = 0;
+		editorSetStatusMessage("%d bytes written to disk", len);
+		return;
 	}
 
 	free(buf);
@@ -5396,10 +5367,15 @@ static int hkMacroPlay(int slot, int count) {
 
 static int hkReadKeyTerm(void);
 
+static int hk_half;                      /* bytes the letter being typed still lacks: no frame is drawn before them */
+
 int editorReadKey(void) {
-	if (hk_play_pos < hk_play_len) return hk_play[hk_play_pos++];
-	if (hk_play) { free(hk_play); hk_play = NULL; hk_play_len = hk_play_pos = 0; }
-	int c = hkReadKeyTerm();
+	int play = hk_play_pos < hk_play_len;
+	if (!play && hk_play) { free(hk_play); hk_play = NULL; hk_play_len = hk_play_pos = 0; }
+	int c = play ? hk_play[hk_play_pos++] : hkReadKeyTerm();
+	if (c >= 0xC0 && c < 256) hk_half = utf8_byte_length((unsigned char)c) - 1;
+	else hk_half = hk_half && c >= 0x80 && c < 0xC0 ? hk_half - 1 : 0;
+	if (play) return c;
 	if (hk_rec_slot >= 0 && c != 0 && c != CTRL_KEY('l') && c != MOUSE_MOTION && c != MOUSE_CLICK
 	    && c != MOUSE_WHEEL_UP && c != MOUSE_WHEEL_DOWN) {
 		if (hk_rec_len >= hk_rec_cap) {
@@ -5416,17 +5392,19 @@ static int hkReadKeyTerm(void) {
 	static int was_streaming = 0;
 	static unsigned char pushed_back = 0;
 	static int idle_reads = 0;
+	static int early = 1;                    /* until the keyboard is first quiet */
 	int nread;
 	char c;
 
 	if (pushed_back) {
-		c = (char)pushed_back;
+		int k = pushed_back;
 		pushed_back = 0;
-		return c;
+		return k;
 	}
 
 	while ((nread = read(STDIN_FILENO, &c, 1)) != 1) {
 		if (nread == -1 && errno != EAGAIN) die("read");
+		early = 0;
 
 		if (winch_received) {
 			winch_received = 0;
@@ -5447,6 +5425,7 @@ static int hkReadKeyTerm(void) {
 	}
 	idle_reads = 0;
 	hk_winch_l = 0;                          /* a key was typed: a ctrl-l now is the user's */
+	if (early && c == '\n') c = '\r';        /* typed before raw mode: the terminal made a newline of Enter */
 
 	if (c == '\x1b') {
 		char seq[32];
@@ -5522,7 +5501,8 @@ static int hkReadKeyTerm(void) {
 							char paste_buffer[65536];
 							int paste_len = 0;
 							
-							editorSaveState();
+							int typed_on = hkTypesOn(E.active_pane);
+							if (!typed_on) editorSaveState();
 							E.is_pasting = 1;
 							int saved_auto_indent = E.auto_indent;
 							int saved_smart_indent = E.smart_indent;
@@ -5557,6 +5537,7 @@ static int hkReadKeyTerm(void) {
 												E.auto_indent = saved_auto_indent;
 												E.smart_indent = saved_smart_indent;
 												E.is_pasting = 0;
+												if (typed_on) hkTypedHere(E.active_pane);
 												editorSetStatusMessage("Pasted %d bytes", paste_len);
 												return 0;
 											}
@@ -5594,7 +5575,8 @@ static int hkReadKeyTerm(void) {
 
 		return '\x1b';
 	} else {
-		return c == 0 ? CTRL_SPACE_KEY : c;     /* ctrl-space sends NUL: emacs's set-mark */
+		/* ctrl-space sends NUL: emacs's set-mark. A letter past ASCII is bytes from 128 to 255, never below 0 */
+		return c == 0 ? CTRL_SPACE_KEY : (unsigned char)c;
 	}
 }
 
@@ -5614,7 +5596,7 @@ static char *hkPromptWith(const char *prompt, const char *init, void (*callback)
 
 		int c = editorReadKey();
 		if (c == DEL_KEY || c == CTRL_KEY('h') || c == BACKSPACE) {
-			if (buflen != 0) buf[--buflen] = '\0';
+			if (buflen != 0) buf[buflen = utf8_prev_char(buf, (int)buflen)] = '\0';
 		} else if (c == '\x1b' || c == CTRL_KEY('c') || c == CTRL_KEY('g')) {
 			editorSetStatusMessage("");
 			if (callback) callback(buf, c);
@@ -5795,6 +5777,7 @@ static void hkCursorShapeNow(void) {
 
 void editorSetMode(enum editorMode mode) {
 	E.mode = mode;
+	hkTypedHere(mode == MODE_INSERT ? E.active_pane : NULL);
 	const char *cursor_seq = NULL;
 	switch (mode) {
 	case MODE_NORMAL:
@@ -5875,10 +5858,39 @@ static void hkOpenPath(const char *path) {
 	editorOpen((char *)filename);
 }
 
+#define HK_SEL_LINES "'<,'>"            /* what Vim puts on the : line for a selection */
+static void hkSubstituteCmd(editorPane *p, char *pat, int y0, int y1);
+
 void editorColonCommand() {
 	char *cmd = editorPrompt(":%s", NULL);
 	if (cmd == NULL) return;
 	editorRunColon(cmd);
+}
+
+/* A command typed on a selection, :'<,'> and then w NAME, s or d: as in Vim, for its n whole lines from
+   the cursor's. Takes ownership of cmd. */
+static void hkColonOnLines(editorPane *p, char *cmd, int n) {
+	char *c = cmd + strlen(HK_SEL_LINES);
+	while (*c == ' ') c++;
+	int over = c[0] == 'w' && c[1] == '!', len, last = p->cy + n - 1;
+	char *name = c[0] == 'w' && c[1 + over] == ' ' ? c + 1 + over : "";
+	while (*name == ' ') name++;
+	if (!strcmp(c, "d") || !strcmp(c, "delete")) {
+		hkSaveStateAt(1);
+		hkDeleteLines(p, n);
+	} else if (!strncmp(c, "s/", 2)) {
+		hkSubstituteCmd(p, c + 2, p->cy, last);
+	} else if (*name) {                          /* this file keeps its name, and what is unsaved in it stays so */
+		char *text = hkRangeText(p, p->cy, 0, last, p->row[last].size, &len);
+		if (text) text[len++] = '\n';            /* over the 0 at its end */
+		if (text && hkWriteFile(name, text, len, over)) editorSetStatusMessage("%d line%s written to %s", n, n == 1 ? "" : "s", name);
+		else if (errno == EEXIST && hkFileExists(name)) editorSetStatusMessage("%s is there already: w! %s writes over it", name, name);
+		else editorSetStatusMessage("Can't save! I/O error: %s", strerror(errno));
+		free(text);
+	} else if (*c) {
+		editorSetStatusMessage("Not for selected lines: %s (w NAME, s/old/new/ and d are)", c);
+	}
+	free(cmd);
 }
 
 /* Takes ownership of cmd. Also reached from Rei's normal mode, so :help, :e,
@@ -6103,56 +6115,7 @@ static void editorRunColon(char *cmd) {
 			return;
 		}
 		int all_lines = (cmd[0] == '%');
-		char *p = cmd + (all_lines ? 3 : (cmd[0] == '.' ? 3 : 2));
-		char delim = '/';
-		char *pat = p;
-		char *rep = strchr(pat, delim);
-		if (!rep) {
-			editorSetStatusMessage("Usage: :s/pat/rep/[g]");
-			free(cmd);
-			return;
-		}
-		*rep++ = '\0';
-		char *flags = strchr(rep, delim);
-		if (flags) { *flags++ = '\0'; } else flags = "";
-		int global = strchr(flags, 'g') != NULL;
-		int plen = strlen(pat);
-		int rlen = strlen(rep);
-		if (plen == 0) {
-			editorSetStatusMessage("Empty pattern");
-			free(cmd);
-			return;
-		}
-
-		editorSaveState();
-		int start_y = all_lines ? 0 : pane->cy;
-		int end_y = all_lines ? pane->numrows - 1 : pane->cy;
-		int total_subs = 0;
-		for (int y = start_y; y <= end_y && y < pane->numrows; y++) {
-			erow *row = &pane->row[y];
-			int i = 0;
-			while (i <= row->size - plen) {
-				if (memcmp(&row->chars[i], pat, plen) == 0) {
-					int new_size = row->size - plen + rlen;
-					char *nb = malloc(new_size + 1);
-					memcpy(nb, row->chars, i);
-					memcpy(nb + i, rep, rlen);
-					memcpy(nb + i + rlen, row->chars + i + plen, row->size - i - plen);
-					nb[new_size] = '\0';
-					free(row->chars);
-					row->chars = nb;
-					row->size = new_size;
-					editorUpdateRow(row);
-					pane->dirty++;
-					total_subs++;
-					if (!global) break;
-					i += rlen;
-				} else {
-					i++;
-				}
-			}
-		}
-		editorSetStatusMessage("%d substitution%s", total_subs, total_subs == 1 ? "" : "s");
+		hkSubstituteCmd(pane, strchr(cmd, '/') + 1, all_lines ? 0 : pane->cy, all_lines ? pane->numrows - 1 : pane->cy);
 	} else if (strcmp(cmd, "reg") == 0 || strcmp(cmd, "registers") == 0) {
 		char *items[27]; int n = 0;
 		char buf[160];
@@ -6362,6 +6325,7 @@ static int aiPromptSegs(aiData *data, int seg_w, int **out_start, int **out_end)
 }
 
 void editorRefreshScreen() {
+	if (hk_half) return;                     /* a terminal takes what follows half a letter for its rest */
 	if (winch_received) {
 		winch_received = 0;
 		editorUpdateWindowSize();
@@ -6525,6 +6489,17 @@ static int hkReadKeyBlocking(void) {
 	return k;
 }
 
+/* the letter a key begins: the rest of its bytes come right behind the first */
+static void hkWholeLetter(int c, char out[5]) {
+	int n = utf8_byte_length((unsigned char)c), i = 1;
+	for (out[0] = (char)c; i < n; i++) {
+		int k = hkReadKeyBlocking();
+		if (k < 0x80 || k > 0xBF) break;          /* not one of its bytes: the terminal is not on UTF-8 */
+		out[i] = (char)k;
+	}
+	out[i] = '\0';
+}
+
 static int hkConsumeCount(void) {
 	int n = E.hk.pending_count;
 	E.hk.pending_count = 0;
@@ -6589,6 +6564,45 @@ static void hkYankLinesToReg(editorPane *pane, int n, int is_yank) {
 	buf[off] = '\0';
 	hkSetRegister(E.hk.pending_reg, buf, off, 1, is_yank);
 	free(buf);
+}
+
+/* dd, V d and :d on a selection: n whole lines from the cursor's, into the register */
+static void hkDeleteLines(editorPane *p, int n) {
+	n = MIN(n, p->numrows - p->cy);
+	if (n > 0) hkYankLinesToReg(p, n, 0);
+	E.hk.pending_reg = 0;
+	for (int k = 0; k < n; k++) editorDelRow(p->cy);
+	if (p->numrows == 0) {
+		editorInsertRow(0, "", 0);
+		p->rowoff = p->coloff = 0;
+	}
+	hkClampCursor(p);
+	p->cx = 0;
+	editorSetStatusMessage("%d line%s deleted", n, n == 1 ? "" : "s");
+}
+
+/* p, or P (above 1), n times. Lines go on lines of their own, below or above the cursor's */
+static void hkPut(editorPane *p, int n, int above) {
+	pasteBuffer *pb = hkGetRegister(E.hk.pending_reg);
+	E.hk.pending_reg = 0;
+	if (!pb || !pb->data || pb->len <= 0) {
+		editorSetStatusMessage("Nothing to paste");
+		return;
+	}
+	/* the line opened here ends already: the text's last line break would leave an empty one */
+	int len = pb->len - (pb->is_line_mode && pb->data[pb->len - 1] == '\n');
+	editorSaveState();
+	for (int k = 0; k < n; k++) {
+		int size = p->cy < p->numrows ? p->row[p->cy].size : 0, first = !k;
+		if (pb->is_line_mode) {
+			p->cx = above && first ? 0 : size;
+			editorInsertNewLine();
+			if (above && first) { p->cy--; p->cx = 0; }
+		} else if (!above && first && p->cx < size) {
+			p->cx = utf8_next_char(p->row[p->cy].chars, p->cx, size);
+		}
+		editorHandlePaste(pb->data, len);
+	}
 }
 
 static void hkDeleteToEOL(editorPane *pane) {
@@ -6836,10 +6850,11 @@ void hkPushJump(int x, int y) {
 void hkClampCursor(editorPane *pane) {
 	if (pane->cy < 0) pane->cy = 0;
 	if (pane->cy >= pane->numrows) pane->cy = pane->numrows > 0 ? pane->numrows - 1 : 0;
-	if (pane->cy < pane->numrows && pane->cx > pane->row[pane->cy].size) {
-		pane->cx = pane->row[pane->cy].size;
-	}
 	if (pane->cx < 0) pane->cx = 0;
+	if (pane->cy >= pane->numrows) return;
+	erow *row = &pane->row[pane->cy];
+	if (pane->cx > row->size) pane->cx = row->size;
+	while (pane->cx > 0 && (row->chars[pane->cx] & 0xC0) == 0x80) pane->cx--;   /* never inside a letter */
 }
 
 /*** key modes: emacs and nano ***/
@@ -6984,11 +6999,12 @@ static void hkYankPop(editorPane *p) {
 }
 
 static void hkTypeKey(editorPane *p, int c) {
+	int vim = E.keymode == HK_KEYS_VIM;
 	if (E.mode == MODE_VISUAL) hkMarkSet(p, 0);   /* typing ends the region */
-	editorSaveState();
+	if (!hkTypesOn(p)) hkSaveStateAt(vim);
 	if (c == '\r') editorInsertNewLine();
 	else if (c == BACKSPACE || c == CTRL_KEY('h')) { if (!hkPairDelete()) editorDelChar(); }
-	else if (c == DEL_KEY || c == CTRL_KEY('d')) {
+	else if (c == DEL_KEY || (c == CTRL_KEY('d') && !vim)) {
 		if (p->cy < p->numrows && (p->cx < p->row[p->cy].size || p->cy + 1 < p->numrows)) {
 			editorMoveCursor(ARROW_RIGHT);
 			editorDelChar();
@@ -7181,20 +7197,22 @@ static void hkWordCount(editorPane *p) {
 }
 
 /* vim f t F T, and ; , after them. Sets *ox to where it lands. */
-static int hk_find_cmd, hk_find_ch;
-static int hkFindChar(editorPane *p, int cmd, int ch, int count, int again, int *ox) {
+static int hk_find_cmd;
+static char hk_find_ch[5];                    /* the letter looked for, all its bytes */
+static int hkFindChar(editorPane *p, int cmd, int count, int again, int *ox) {
 	if (p->cy >= p->numrows) return 0;
 	erow *r = &p->row[p->cy];
-	int fwd = cmd == 'f' || cmd == 't', x = p->cx, hit = -1;
-	if (again && (cmd == 't' || cmd == 'T')) x += fwd ? 1 : -1;   /* ; after t: past the one it stopped at */
+	int fwd = cmd == 'f' || cmd == 't', x = p->cx, hit = -1, n = (int)strlen(hk_find_ch);
+	if (again && cmd == 't') x = utf8_next_char(r->chars, x, r->size);   /* ; after t: past the one it stopped at */
+	if (again && cmd == 'T') x = utf8_prev_char(r->chars, x);
 	for (int k = 0; k < count; k++) {
 		hit = -1;
 		for (int i = x + (fwd ? 1 : -1); i >= 0 && i < r->size; i += fwd ? 1 : -1)
-			if ((unsigned char)r->chars[i] == ch) { hit = i; break; }
+			if (!strncmp(r->chars + i, hk_find_ch, n)) { hit = i; break; }
 		if (hit < 0) return 0;
 		x = hit;
 	}
-	*ox = cmd == 't' ? hit - 1 : cmd == 'T' ? hit + 1 : hit;
+	*ox = cmd == 't' ? utf8_prev_char(r->chars, hit) : cmd == 'T' ? utf8_next_char(r->chars, hit, r->size) : hit;
 	return 1;
 }
 
@@ -7242,7 +7260,7 @@ static void hkIsearch(editorPane *p, int dir) {
 			if (sx < 0) { sy--; sx = sy >= 0 ? p->row[sy].size : 0; if (sy < 0) sy = p->numrows - 1; }
 			found = hkSearchFrom(p, q, sy, sx, dir, &fy, &fx);
 		} else if (c == BACKSPACE || c == CTRL_KEY('h')) {
-			if (qn) q[--qn] = '\0';
+			if (qn) q[qn = utf8_prev_char(q, qn)] = '\0';
 			p->cy = oy; p->cx = ox;
 			found = !qn || hkSearchFrom(p, q, oy, ox, dir, &fy, &fx);
 		} else if (c == CTRL_KEY('g') || c == '\x1b') {
@@ -7300,11 +7318,14 @@ static int hkAnyDirty(void) {
 	return dirty;
 }
 
-/* one key from a y/n question in the message line */
-static int hkAsk(const char *q) {
-	editorSetStatusMessage("%s", q);
-	editorRefreshScreen();
-	int c = hkReadKeyBlocking();
+/* q on the message line until a key answers it: one of keys, or any with NULL */
+static int hkAsk(const char *q, const char *keys) {
+	int c;
+	do {
+		editorSetStatusMessage("%s", q);
+		editorRefreshScreen();
+		c = hkReadKeyBlocking();
+	} while (keys && (c > 127 || !strchr(keys, c)));
 	editorSetStatusMessage("");
 	return c;
 }
@@ -7312,7 +7333,7 @@ static int hkAsk(const char *q) {
 /* nano ^X, emacs C-x k: close this buffer (saving if asked), the last one quits */
 static void hkCloseBuffer(editorPane *p) {
 	if (p->dirty) {
-		int c = hkAsk("Save modified buffer?  Y Yes  N No  ^C Cancel");
+		int c = hkAsk("Save modified buffer?  Y Yes  N No  ^C Cancel", NULL);
 		if (c == 'y' || c == 'Y') {
 			editorSave(0);
 			if (p->dirty) return;
@@ -7376,49 +7397,56 @@ static void hkInsertFile(editorPane *p) {
 	(void)p;
 }
 
-/* nano ^\: each match from the cursor on, asked about one at a time */
+/* Put `with` in the place of needle, from column x of line y to line y1: each match, or a line's first alone.
+   ask: about every one, y n a, and any other of keys ends it. One undo step. Returns how many. */
+static int hkSubstitute(editorPane *p, int y, int x, int y1, const char *needle, const char *with,
+                        int each, const char *ask, const char *keys) {
+	int nl = (int)strlen(needle), wl = (int)strlen(with), count = 0, asked = 0;
+	char *was = E.search.query ? strdup(E.search.query) : NULL;
+	while (y <= y1 && y < p->numrows) {
+		erow *row = &p->row[y];
+		while (x + nl <= row->size && memcmp(row->chars + x, needle, nl)) x++;
+		if (x + nl > row->size) { y++; x = 0; continue; }
+		int c = 'y';
+		if (ask && !asked++) hkSearchShow(p, needle);
+		if (asked) { p->cy = y; p->cx = x; }
+		if (ask) {
+			c = hkAsk(ask, keys) | 32;
+			if (c == 'a') { ask = NULL; c = 'y'; }
+			if (c != 'y' && c != 'n') break;
+		}
+		if (c == 'y') {
+			if (!count++) hkSaveStateAt(1);
+			hkRowSplice(p, y, x, nl, with, wl);
+		}
+		x += c == 'y' ? wl : nl;
+		if (!each) { y++; x = 0; }
+	}
+	if (asked) hkSearchShow(p, was);             /* a search of yours stays */
+	free(was);
+	return count;
+}
+
+/* :s and what follows its first slash: old/new/, g for every match of a line, c to be asked at each */
+static void hkSubstituteCmd(editorPane *p, char *pat, int y0, int y1) {
+	char *rep = strchr(pat, '/'), *flags = "";
+	if (!rep) { editorSetStatusMessage("Usage: :s/pat/rep/[g][c]"); return; }
+	*rep++ = '\0';
+	if (!*pat) { editorSetStatusMessage("Empty pattern"); return; }
+	if (strchr(rep, '/')) { flags = strchr(rep, '/'); *flags++ = '\0'; }
+	int n = hkSubstitute(p, y0, 0, y1, pat, rep, strchr(flags, 'g') != NULL,
+	                     strchr(flags, 'c') ? "Replace this one?  y yes  n no  a all  q quit" : NULL, "ynaq\x1b\x03\x07");
+	editorSetStatusMessage("%d substitution%s", n, n == 1 ? "" : "s");
+}
+
+/* nano ^\ and emacs M-%: each match from the cursor on, asked about one at a time */
 static void hkReplace(editorPane *p) {
 	char *needle = hkPromptWith("Search (to replace): %s", hk_last_search[0] ? hk_last_search : NULL, NULL);
 	if (!needle) return;
 	char *with = hkPromptWith("Replace with: %s", NULL, NULL);
 	if (!with) with = strdup("");
 	snprintf(hk_last_search, sizeof(hk_last_search), "%s", needle);
-	int nl = (int)strlen(needle), wl = (int)strlen(with), count = 0, all = 0;
-	int y = p->cy, x = p->cx;
-	editorSaveState();
-	while (y < p->numrows) {
-		erow *row = &p->row[y];
-		char *hit = NULL;
-		for (int i = x; i + nl <= row->size; i++) if (!memcmp(row->chars + i, needle, nl)) { hit = row->chars + i; break; }
-		if (!hit) { y++; x = 0; continue; }
-		int at = (int)(hit - row->chars);
-		p->cy = y; p->cx = at;
-		int c = 'y';
-		if (!all) {
-			hkSearchShow(p, needle);
-			c = hkAsk("Replace this instance?  Y Yes  N No  A All  ^C Cancel");
-		}
-		if (c == 'a' || c == 'A') { all = 1; c = 'y'; }
-		if (c == 'y' || c == 'Y') {
-			char *nb = malloc(row->size - nl + wl + 1);
-			if (!nb) break;
-			memcpy(nb, row->chars, at);
-			memcpy(nb + at, with, wl);
-			memcpy(nb + at + wl, row->chars + at + nl, row->size - at - nl + 1);
-			free(row->chars);
-			row->chars = nb;
-			row->size += wl - nl;
-			editorUpdateRow(row);
-			p->dirty++;
-			count++;
-			x = at + wl;
-		} else if (c == 'n' || c == 'N') {
-			x = at + 1;
-		} else {
-			break;
-		}
-	}
-	hkSearchShow(p, NULL);
+	int count = hkSubstitute(p, p->cy, p->cx, p->numrows, needle, with, 1, "Replace this instance?  Y Yes  N No  A All  ^C Cancel", NULL);
 	editorSetStatusMessage("Replaced %d occurrence%s", count, count == 1 ? "" : "s");
 	free(needle);
 	free(with);
@@ -7493,7 +7521,7 @@ static int hkModelessGlobal(int c) {
 	case CTRL_KEY('w'): if (ed) hkWriteOut(p); break;
 	case CTRL_KEY('f'): hkFindFile(); break;
 	case CTRL_KEY('c'):
-		if (!hkAnyDirty() || (hkAsk("Modified buffers exist; exit anyway? (y or n)") | 32) == 'y') exit(0);
+		if (!hkAnyDirty() || (hkAsk("Modified buffers exist; exit anyway? (y or n)", NULL) | 32) == 'y') exit(0);
 		break;
 	case 'b': hkBufferList(); break;
 	case 'k': if (ed) hkCloseBuffer(p); else if (p) editorClosePane(); break;
@@ -7900,8 +7928,6 @@ void editorProcessKeyPress() {
 	static int last_char = 0;
 	static int g_pressed = 0;
 	static int d_pressed = 0;
-	static time_t last_undo_time = 0;
-	static int last_action = 0;
 
 	int c = editorReadKey();
 
@@ -7925,7 +7951,7 @@ void editorProcessKeyPress() {
 
 	if (c == MOUSE_CLICK) {
 		editorProcessMouse(E.mouse_x, E.mouse_y);
-		if (E.mode == MODE_INSERT && E.keymode == HK_KEYS_VIM) editorSetMode(MODE_INSERT);
+		if (E.mode == MODE_INSERT && E.keymode == HK_KEYS_VIM) { editorSetMode(MODE_INSERT); hkTypedHere(NULL); }
 		return;
 	}
 
@@ -8106,11 +8132,12 @@ void editorProcessKeyPress() {
 			int op = (last_char == 'd' || last_char == 'c' || last_char == 'y') ? last_char : 0;
 			last_char = 0; g_pressed = 0; d_pressed = 0;
 			if (ch == '\x1b' || ch < 32 || ch > 255) { E.hk.pending_reg = 0; break; }
-			hk_find_cmd = c; hk_find_ch = ch;
-			if (!hkFindChar(pane, c, ch, n, 0, &x)) { E.hk.pending_reg = 0; break; }
+			hk_find_cmd = c;
+			hkWholeLetter(ch, hk_find_ch);
+			if (!hkFindChar(pane, c, n, 0, &x)) { E.hk.pending_reg = 0; break; }
 			if (!op) { pane->cx = x; break; }
 			int fwd = c == 'f' || c == 't';
-			int sx = fwd ? pane->cx : x, ex = fwd ? x : pane->cx - 1;
+			int sx = fwd ? pane->cx : x, ex = (fwd ? utf8_next_char(pane->row[pane->cy].chars, x, pane->row[pane->cy].size) : pane->cx) - 1;
 			if (ex < sx) { E.hk.pending_reg = 0; break; }
 			if (op != 'y') editorSaveState();
 			hkApplyLineOp(pane, op, sx, ex);
@@ -8121,7 +8148,7 @@ void editorProcessKeyPress() {
 		case ';': case ',': {
 			int n = hkConsumeCount(), x, cmd = hk_find_cmd;
 			if (c == ',') cmd = cmd == 'f' ? 'F' : cmd == 'F' ? 'f' : cmd == 't' ? 'T' : cmd == 'T' ? 't' : 0;
-			if (cmd && hkFindChar(pane, cmd, hk_find_ch, n, 1, &x)) pane->cx = x;
+			if (cmd && hkFindChar(pane, cmd, n, 1, &x)) pane->cx = x;
 			last_char = 0; g_pressed = 0;
 			break;
 		}
@@ -8485,10 +8512,12 @@ void editorProcessKeyPress() {
 		case 'r':
 			if (pane->cy < pane->numrows && pane->cx < pane->row[pane->cy].size) {
 				int next_char = hkReadKeyBlocking();
-				if (next_char != '\x1b' && !iscntrl(next_char)) {
+				if (next_char >= 32 && next_char < 256 && next_char != 127) {
+					erow *row = &pane->row[pane->cy];
+					char letter[5];
+					hkWholeLetter(next_char, letter);
 					editorSaveState();
-					editorRowDelChar(&pane->row[pane->cy], pane->cx);
-					editorRowInsertChar(&pane->row[pane->cy], pane->cx, next_char);
+					hkRowSplice(pane, pane->cy, pane->cx, utf8_next_char(row->chars, pane->cx, row->size) - pane->cx, letter, (int)strlen(letter));
 				}
 			}
 			last_char = 0;
@@ -8592,51 +8621,10 @@ void editorProcessKeyPress() {
 			editorPasteFromSystemClipboard();
 			break;
 
-		case 'p': {
-			int n = hkConsumeCount();
-			pasteBuffer *pb = hkGetRegister(E.hk.pending_reg);
-			E.hk.pending_reg = 0;
-			if (pb && pb->data && pb->len > 0) {
-				editorSaveState();
-				for (int k = 0; k < n; k++) {
-					if (pb->is_line_mode) {
-						pane->cx = (pane->cy < pane->numrows) ? pane->row[pane->cy].size : 0;
-						editorInsertNewLine();
-						editorHandlePaste(pb->data, pb->len);
-					} else {
-						if (pane->cy < pane->numrows && pane->cx < pane->row[pane->cy].size)
-							pane->cx = utf8_next_char(pane->row[pane->cy].chars, pane->cx, pane->row[pane->cy].size);
-						editorHandlePaste(pb->data, pb->len);
-					}
-				}
-			} else {
-				editorSetStatusMessage("Nothing to paste");
-			}
+		case 'p':
+		case 'P':
+			hkPut(pane, hkConsumeCount(), c == 'P');
 			break;
-		}
-
-		case 'P': {
-			int n = hkConsumeCount();
-			pasteBuffer *pb = hkGetRegister(E.hk.pending_reg);
-			E.hk.pending_reg = 0;
-			if (pb && pb->data && pb->len > 0) {
-				editorSaveState();
-				for (int k = 0; k < n; k++) {
-					if (pb->is_line_mode) {
-						pane->cx = 0;
-						editorInsertNewLine();
-						pane->cy--;
-						pane->cx = 0;
-						editorHandlePaste(pb->data, pb->len);
-					} else {
-						editorHandlePaste(pb->data, pb->len);
-					}
-				}
-			} else {
-				editorSetStatusMessage("Nothing to paste");
-			}
-			break;
-		}
 
 		case ':':
 			editorColonCommand();
@@ -8678,26 +8666,7 @@ void editorProcessKeyPress() {
 				int n = hkConsumeCount();
 				E.hk.last_op = 'd'; E.hk.last_count = n;
 				editorSaveState();
-
-				if (pane->cy < pane->numrows) {
-					int to_del = MIN(n, pane->numrows - pane->cy);
-					hkYankLinesToReg(pane, n, 0);
-					for (int k = 0; k < to_del; k++) editorDelRow(pane->cy);
-				}
-				E.hk.pending_reg = 0;
-
-				if (pane->numrows == 0) {
-					editorInsertRow(0, "", 0);
-					pane->rowoff = pane->coloff = 0;
-				}
-
-				if (pane->cy >= pane->numrows) pane->cy = pane->numrows - 1;
-				if (pane->cy < 0) pane->cy = 0;
-
-				pane->cx = 0;
-
-				editorSetStatusMessage("%d line%s deleted", n, n == 1 ? "" : "s");
-
+				hkDeleteLines(pane, n);
 				last_char = 0;
 				d_pressed = 0;
 			} else {
@@ -8782,77 +8751,24 @@ void editorProcessKeyPress() {
 			break;
 		}
 	} else if (E.mode == MODE_INSERT) {
-		int should_save = 0;
-		time_t now = time(NULL);
-		
-		if (now - last_undo_time > 2) should_save = 1;
-
-		if (!E.is_pasting && editorInputPending()) {
-			E.is_pasting = 1;
-			editorSaveState();
-			last_undo_time = now;
-			should_save = 0;
-		}
-
-		if (E.is_pasting && !editorInputPending()) {
-			E.is_pasting = 0;
-		}
-
-		switch (c) {
-		case '\r':
-			if (last_action != c) should_save = 1;
-			if (should_save) {
-				editorSaveState();
-				last_undo_time = now;
-			}
-			editorInsertNewLine();
-			hkRecordChar('\n');
-			break;
-
-		case BACKSPACE:
-		case CTRL_KEY('h'):
-		case DEL_KEY:
-			if (last_action != c) should_save = 1;
-			if (should_save) {
-				editorSaveState();
-				last_undo_time = now;
-			}
-			if (c == DEL_KEY) editorMoveCursor(ARROW_RIGHT);
-			if (c == DEL_KEY || !hkPairDelete()) editorDelChar();
-			hkRecordBackspace();
-			break;
-
-		case ARROW_LEFT:
-		case ARROW_RIGHT:
-		case ARROW_UP:
-		case ARROW_DOWN:
-			editorMoveCursor(c);
-			break;
-
-		case CTRL_KEY('q'):
-			editorSetStatusMessage("Use :q in normal mode to quit.");
-			break;
-
-		case '\x1b':
-			editorSaveState();
+		E.is_pasting = editorInputPending();
+		if (c == '\x1b') {
 			hkRecordStop();
 			editorSetMode(MODE_NORMAL);
-			break;
-
-		default:
-			if (!isprint(c) || (last_action != 'i' && isprint(last_action))) {
-				should_save = 1;
-			}
-			if (should_save) {
-				editorSaveState();
-				last_undo_time = now;
-			}
-			if (!hkPairInsert(c)) editorInsertChar(c);
-			hkRecordChar(c);
-			break;
+		} else if (c == CTRL_KEY('q')) {
+			editorSetStatusMessage("Use :q in normal mode to quit.");
+		} else if (c == ARROW_LEFT || c == ARROW_RIGHT || c == ARROW_UP || c == ARROW_DOWN) {
+			editorMoveCursor(c);
+		} else if (c == HOME_KEY || c == END_KEY) {
+			pane->cx = c == END_KEY && pane->cy < pane->numrows ? pane->row[pane->cy].size : 0;
+		} else if (c == PAGE_UP || c == PAGE_DOWN) {
+			hkPage(pane, c == PAGE_UP ? -1 : 1);
+		} else if (c < 256 || c == DEL_KEY) {
+			hkTypeKey(pane, c);
+			hkTypedHere(pane);
+			if (c == BACKSPACE || c == CTRL_KEY('h') || c == DEL_KEY) hkRecordBackspace();
+			else hkRecordChar(c == '\r' ? '\n' : c);
 		}
-		
-		last_action = c;
 	} else if (E.mode == MODE_VISUAL || E.mode == MODE_VISUAL_LINE) {
 		switch (c) {
 		case '\x1b':
@@ -8955,7 +8871,7 @@ void editorProcessKeyPress() {
 
 		case 'd':
 		case 'x':
-			editorDeleteVisualSelection();
+			editorDeleteVisualSelection(0);
 			editorSetMode(MODE_NORMAL);
 			break;
 
@@ -8965,10 +8881,23 @@ void editorProcessKeyPress() {
 			break;
 
 		case 'c':
-			editorDeleteVisualSelection();
+			editorDeleteVisualSelection(1);
 			editorSetMode(MODE_INSERT);
 			break;
-			
+
+		case ':': {                                   /* a command for its lines, marked while you type it */
+			int sx, sy, ex, ey;
+			if (!editorGetVisualSelection(&sx, &sy, &ex, &ey)) break;
+			E.mode = MODE_VISUAL_LINE;
+			char *cmd = hkPromptWith(":%s", HK_SEL_LINES, NULL);
+			editorSetMode(MODE_NORMAL);
+			pane->cy = sy;
+			pane->cx = sx;
+			if (cmd && !strncmp(cmd, HK_SEL_LINES, strlen(HK_SEL_LINES))) hkColonOnLines(pane, cmd, ey - sy + 1);
+			else if (cmd) editorRunColon(cmd);
+			break;
+		}
+
 		case CTRL_KEY('c'):
 			editorYankVisualSelection();
 			editorCopyToSystemClipboard();
@@ -9162,6 +9091,16 @@ void editorPopupHandleKey(int c) {
 	} else {
 		g_pending = 0;
 		switch (c) {
+		case CTRL_KEY('c'):                     /* hako's question: the turn stops with it */
+			if (E.popup_choice_id) {
+				editorPane *code = editorFindPaneOfType(PANE_AI);
+				if (code && code->ai) {
+					pthread_mutex_lock(&code->ai->lock);
+					aiStop(code->ai);
+					pthread_mutex_unlock(&code->ai->lock);
+				}
+			}
+			/* fallthrough */
 		case '\x1b':
 		case 'q':
 			editorPopupClose(0);
@@ -10092,19 +10031,13 @@ static void hkConsoleKey(editorPane *pane, runnerData *r, int key) {
 		break;
 	}
 	case BACKSPACE: case CTRL_KEY('h'):
-		if (r->input_cur > 0) {
-			memmove(r->input + r->input_cur - 1, r->input + r->input_cur, r->input_len - r->input_cur + 1);
-			r->input_cur--; r->input_len--;
-		}
+		if (r->input_cur > 0) hkLineCut(r->input, &r->input_len, &r->input_cur, utf8_prev_char(r->input, r->input_cur), r->input_cur);
 		break;
 	case DEL_KEY: case CTRL_KEY('d'):
-		if (r->input_cur < r->input_len) {
-			memmove(r->input + r->input_cur, r->input + r->input_cur + 1, r->input_len - r->input_cur);
-			r->input_len--;
-		}
+		if (r->input_cur < r->input_len) hkLineCut(r->input, &r->input_len, &r->input_cur, r->input_cur, utf8_next_char(r->input, r->input_cur, r->input_len));
 		break;
-	case ARROW_LEFT: case CTRL_KEY('b'): if (r->input_cur > 0) r->input_cur--; break;
-	case ARROW_RIGHT: case CTRL_KEY('f'): if (r->input_cur < r->input_len) r->input_cur++; break;
+	case ARROW_LEFT: case CTRL_KEY('b'): r->input_cur = utf8_prev_char(r->input, r->input_cur); break;
+	case ARROW_RIGHT: case CTRL_KEY('f'): r->input_cur = utf8_next_char(r->input, r->input_cur, r->input_len); break;
 	case HOME_KEY: case CTRL_KEY('a'): r->input_cur = 0; break;
 	case END_KEY: case CTRL_KEY('e'): r->input_cur = r->input_len; break;
 	case CTRL_KEY('u'): r->input_len = r->input_cur = 0; r->input[0] = '\0'; break;
@@ -10480,8 +10413,46 @@ static int aiSubmitPrompt(aiData *data) {
 	data->prompt_len = 0;
 	data->prompt_cursor = 0;
 	data->mode = MODE_NORMAL;
-	editorSetStatusMessage("-- AI NORMAL --");
+	editorSetStatusMessage("-- AI NORMAL -- (ctrl-c stops it)");
 	return 3;
+}
+
+/* the answer to a tool hako asks about: y, n or a. Under the lock. */
+static void aiApprove(aiData *data, const char *answer) {
+	char json[96];
+	snprintf(json, sizeof(json), "{\"type\":\"approve\",\"id\":%d,\"answer\":\"%s\"}", data->perm_id, answer);
+	data->perm_pending = 0;
+	hakoSendLine(json);
+}
+
+/* ctrl-c while a turn runs: hako is told to stop. It still waits for the answer to what it
+   asked, and asks about the reply's next tool after a no, so until the turn is over every
+   question is answered no (hakoHandleEvent). Under the lock; 0 = no turn runs. */
+static int aiStop(aiData *data) {
+	if (time(NULL) - data->stopped_at < 2) return 1;     /* one press too many for the turn that just stopped */
+	if (!data->streaming) return 0;
+	if (!E.hako_stops) { editorSetStatusMessage("this hako is too old to stop a turn: :update-agent"); return 1; }
+	hakoSendLine("{\"type\":\"stop\"}");
+	data->stopping = 1;
+	if (data->perm_pending) {
+		aiAddHistory(data, "  denied");
+		aiApprove(data, "n");
+	}
+	return 1;
+}
+
+/* the turn is over, however it ended. Under the lock. */
+static void aiTurnOver(aiData *data) {
+	data->streaming = 0;
+	if (data->input_hidden) {                            /* half a key: it would stand there unmasked */
+		memset(data->prompt_buffer, 0, data->prompt_len);
+		data->prompt_len = data->prompt_cursor = 0;
+	}
+	data->input_pending = data->input_hidden = 0;
+	if (!data->stopping) return;
+	aiAddHistory(data, "stopped");
+	data->stopping = 0;
+	data->stopped_at = time(NULL);
 }
 
 /* ctrl-t while a turn runs: the line into that turn; hako reads it after the tool it is
@@ -10503,22 +10474,21 @@ void aiHandleKey(editorPane *pane, int key) {
 
 	pthread_mutex_lock(&data->lock);
 
+	/* C-g is what stops a thing in emacs */
+	if ((key == CTRL_KEY('c') || (key == CTRL_KEY('g') && E.keymode == HK_KEYS_EMACS)) && aiStop(data)) {
+		pthread_mutex_unlock(&data->lock);
+		return;
+	}
+
 	if (data->perm_pending) {
 		const char *dec = NULL;
 		if      (key == 'y' || key == 'Y') dec = "y";
 		else if (key == 'a' || key == 'A') dec = "a";
 		else if (key == 'n' || key == 'N' || key == '\x1b') dec = "n";
 		if (dec) {
-			char json[96];
-			snprintf(json, sizeof(json),
-				"{\"type\":\"approve\",\"id\":%d,\"answer\":\"%s\"}",
-				data->perm_id, dec);
-			data->perm_pending = 0;
 			aiAddHistory(data, dec[0] == 'n' ? "  denied" :
 			                   dec[0] == 'a' ? "  allowed (always)" : "  allowed");
-			pthread_mutex_unlock(&data->lock);
-			hakoSendLine(json);
-			return;
+			aiApprove(data, dec);
 		}
 		pthread_mutex_unlock(&data->lock);
 		return;
@@ -10578,11 +10548,8 @@ void aiHandleKey(editorPane *pane, int key) {
 		case BACKSPACE:
 		case CTRL_KEY('h'):
 			if (data->prompt_cursor > 0) {
-				memmove(data->prompt_buffer + data->prompt_cursor - 1,
-					data->prompt_buffer + data->prompt_cursor,
-					data->prompt_len - data->prompt_cursor + 1);
-				data->prompt_cursor--;
-				data->prompt_len--;
+				hkLineCut(data->prompt_buffer, &data->prompt_len, &data->prompt_cursor,
+				          utf8_prev_char(data->prompt_buffer, data->prompt_cursor), data->prompt_cursor);
 			} else if (data->attach && data->prompt_len == 0) {
 				free(data->attach);
 				data->attach = NULL;
@@ -10592,19 +10559,16 @@ void aiHandleKey(editorPane *pane, int key) {
 			break;
 
 		case DEL_KEY:
-			if (data->prompt_cursor < data->prompt_len) {
-				memmove(data->prompt_buffer + data->prompt_cursor,
-					data->prompt_buffer + data->prompt_cursor + 1,
-					data->prompt_len - data->prompt_cursor);
-				data->prompt_len--;
-			}
+			if (data->prompt_cursor < data->prompt_len)
+				hkLineCut(data->prompt_buffer, &data->prompt_len, &data->prompt_cursor, data->prompt_cursor,
+				          utf8_next_char(data->prompt_buffer, data->prompt_cursor, data->prompt_len));
 			break;
 
 		case ARROW_LEFT:
-			if (data->prompt_cursor > 0) data->prompt_cursor--;
+			data->prompt_cursor = utf8_prev_char(data->prompt_buffer, data->prompt_cursor);
 			break;
 		case ARROW_RIGHT:
-			if (data->prompt_cursor < data->prompt_len) data->prompt_cursor++;
+			data->prompt_cursor = utf8_next_char(data->prompt_buffer, data->prompt_cursor, data->prompt_len);
 			break;
 		case ARROW_UP: {
 			int line_start = data->prompt_cursor;
@@ -10615,7 +10579,7 @@ void aiHandleKey(editorPane *pane, int key) {
 			int prev_start = prev_end;
 			while (prev_start > 0 && data->prompt_buffer[prev_start - 1] != '\n') prev_start--;
 			int prev_len = prev_end - prev_start;
-			data->prompt_cursor = prev_start + (col < prev_len ? col : prev_len);
+			data->prompt_cursor = utf8_prev_char(data->prompt_buffer, prev_start + (col < prev_len ? col : prev_len) + 1);
 			break;
 		}
 		case ARROW_DOWN: {
@@ -10629,7 +10593,7 @@ void aiHandleKey(editorPane *pane, int key) {
 			int next_end = next_start;
 			while (next_end < data->prompt_len && data->prompt_buffer[next_end] != '\n') next_end++;
 			int next_len = next_end - next_start;
-			data->prompt_cursor = next_start + (col < next_len ? col : next_len);
+			data->prompt_cursor = utf8_prev_char(data->prompt_buffer, next_start + (col < next_len ? col : next_len) + 1);
 			break;
 		}
 		case HOME_KEY: {
@@ -10656,7 +10620,7 @@ void aiHandleKey(editorPane *pane, int key) {
 			break;
 
 		default:
-			if (!iscntrl(key) && key < 128) aiPromptInsert(data, (char)key);
+			if (key >= 32 && key < 256 && key != 127) aiPromptInsert(data, (char)key);
 			break;
 		}
 	} else if (data->visual_mode) {
@@ -11224,7 +11188,7 @@ void aiRender(editorPane *pane, struct abuf *ab) {
 				int f = data->spinner_frame;
 				int sx = cx;
 				sx += gridPutStr(sx, gy, frames[f], 1, E.theme.string, E.theme.bg);
-				sx += gridPutStr(sx, gy, " thinking...", 12, E.theme.string, E.theme.bg);
+				sx += gridPutStr(sx, gy, data->stopping ? " stopping..." : " thinking...", 12, E.theme.string, E.theme.bg);
 				int filled = sx - cx;
 				for (int x = filled; x < inner_w; x++) {
 					gridPutCh(cx + x, gy, ' ', E.theme.fg, E.theme.bg);
@@ -11417,34 +11381,28 @@ static void hakoSendLine(const char *json) {
 void aiAddHistory(aiData *data, const char *text);
 
 static void aiPushHistoryLine(aiData *data, const char *text, int len, unsigned char role) {
-	if (data->history_count >= AI_HISTORY_MAX) return;
 	char *line = malloc(len + 1);
 	if (!line) return;
+	if (data->history_count >= AI_HISTORY_MAX) {         /* full: the oldest go. The new was dropped, a question to answer with it */
+		int gone = AI_HISTORY_MAX / 5, left = AI_HISTORY_MAX - gone;
+		for (int i = 0; i < gone; i++) free(data->history[i]);
+		memmove(data->history, data->history + gone, sizeof(char *) * left);
+		memmove(data->history_role, data->history_role + gone, left);
+		data->history_count = left;
+		data->cursor_y = MAX(0, data->cursor_y - gone);
+		if (data->visual_mode) {
+			data->visual_start = MAX(0, data->visual_start - gone);
+			data->visual_end = MAX(0, data->visual_end - gone);
+		}
+	}
 	memcpy(line, text, len);
 	line[len] = '\0';
 	data->history_role[data->history_count] = role;
 	data->history[data->history_count++] = line;
 }
 
-static void aiAddHistoryLine(aiData *data, const char *text, int text_len, unsigned char role) {
-	int max_width = 60;
-	if (text_len <= 0) { aiPushHistoryLine(data, "", 0, role); return; }
-	if (text_len <= max_width) { aiPushHistoryLine(data, text, text_len, role); return; }
-	int pos = 0;
-	while (pos < text_len) {
-		if (data->history_count >= AI_HISTORY_MAX) break;
-		int end = pos + max_width;
-		unsigned char r = pos ? (role | HK_ROLE_CONT) : role;
-		if (end >= text_len) { aiPushHistoryLine(data, text + pos, text_len - pos, r); break; }
-		int wrap = end;
-		while (wrap > pos && text[wrap] != ' ') wrap--;
-		if (wrap == pos) wrap = end;
-		aiPushHistoryLine(data, text + pos, wrap - pos, r);
-		pos = wrap;
-		while (pos < text_len && text[pos] == ' ') pos++;
-	}
-}
-
+/* a line of the text is a line here, however long: the pane wraps it at its own width
+   (hkReiWrap). It was cut at 60 bytes first, so it wrapped twice, and into a yank */
 void aiAddHistoryRole(aiData *data, const char *text, unsigned char role) {
 	if (!data || !text) return;
 	if (data->history_count > 0 && data->history_count < AI_HISTORY_MAX - 1) {
@@ -11462,7 +11420,7 @@ void aiAddHistoryRole(aiData *data, const char *text, unsigned char role) {
 	while (1) {
 		const char *nl = strchr(p, '\n');
 		int seg = nl ? (int)(nl - p) : (int)strlen(p);
-		aiAddHistoryLine(data, p, seg, r);
+		aiPushHistoryLine(data, p, seg, r);
 		if (!nl) break;
 		p = nl + 1;
 		r = role | HK_ROLE_CONT;
@@ -11516,6 +11474,9 @@ static void hakoHandleEvent(aiData *data, const char *line) {
 		E.hako_session_turns   = turns > 0 ? turns : 0;
 		E.hako_session_resumed = resumed > 0 ? 1 : 0;
 		E.hako_protocol        = protocol > 0 ? protocol : 1;
+		int v[3] = {0, 0, 0};
+		if (version) sscanf(version, "%d.%d.%d", &v[0], &v[1], &v[2]);
+		E.hako_stops           = v[0] || v[1] > 4 || (v[1] == 4 && v[2] >= 9);
 
 		hkReiParseCommands(line);
 		hkReiSessionFields(line);
@@ -11557,7 +11518,9 @@ static void hakoHandleEvent(aiData *data, const char *line) {
 			if (role && strcmp(role, "user") == 0) hrole = HK_ROLE_USER;
 			char *shown = hkJsonUnescapeDup(text);
 			pthread_mutex_lock(&data->lock);
-			aiAddHistoryRole(data, shown ? shown : text, hrole);
+			/* a stop is said once, when the turn is over (aiTurnOver) */
+			if (!data->stopping || hrole != HK_ROLE_SYSTEM || strncmp(text, "(interrupted", 12))
+				aiAddHistoryRole(data, shown ? shown : text, hrole);
 			pthread_mutex_unlock(&data->lock);
 			free(shown);
 			free(text);
@@ -11587,28 +11550,34 @@ static void hakoHandleEvent(aiData *data, const char *line) {
 		char *text = hkExtractJsonString(line, "text");
 		if (text) {
 			char *u = hkJsonUnescapeDup(text);
-			const char *body = u ? u : text;
-			int shown = 0;
-			const char *q = body;
-			while (*q && shown < HAKE_TOOL_RESULT_LINES) {
+			int shown = 0, more = 0, cut = 0;
+			pthread_mutex_lock(&data->lock);
+			for (const char *q = u ? u : text; *q; ) {
 				const char *nl = strchr(q, '\n');
 				int n = nl ? (int)(nl - q) : (int)strlen(q);
+				/* hako cuts a long result too, and says so with a line that is … */
+				if (n > 0 && (shown == HAKE_TOOL_RESULT_LINES || (n == 3 && !memcmp(q, "…", 3)))) { more = 1; break; }
 				if (n > 0) {
+					int last = data->history_count - 1, size = 0;
+					/* tool_end gave the size alone ("11 bytes"): the text takes its row */
+					if (!shown && last >= 0 && (data->history_role[last] & 0x7f) == HK_ROLE_TOOLOUT) {
+						sscanf(data->history[last], "  %*d bytes%n", &size);
+						if (size && !data->history[last][size]) free(data->history[--data->history_count]);
+					}
 					char row[256];
-					snprintf(row, sizeof(row), "  %.*s", n < 240 ? n : 240, q);
-					pthread_mutex_lock(&data->lock);
+					cut = n > 240;
+					if (cut) for (n = 240; n > 0 && ((unsigned char)q[n] & 0xC0) == 0x80; ) n--;   /* a whole character */
+					snprintf(row, sizeof(row), "  %.*s%s", n, q, cut ? " …" : "");
 					aiAddHistoryRole(data, row, HK_ROLE_TOOLOUT);
-					pthread_mutex_unlock(&data->lock);
 					shown++;
 				}
 				if (!nl) break;
 				q = nl + 1;
 			}
-			if (*q) {
-				pthread_mutex_lock(&data->lock);
-				aiAddHistoryRole(data, "  …", HK_ROLE_TOOLOUT);
-				pthread_mutex_unlock(&data->lock);
-			}
+			int last = data->history_count - 1;
+			char *l = more && shown && !cut ? realloc(data->history[last], strlen(data->history[last]) + sizeof(" …")) : NULL;
+			if (l) data->history[last] = strcat(l, " …");
+			pthread_mutex_unlock(&data->lock);
 			free(u); free(text);
 		}
 
@@ -11621,8 +11590,7 @@ static void hakoHandleEvent(aiData *data, const char *line) {
 		E.hako_session_turns = turn > 0 ? turn : E.hako_session_turns;
 
 		pthread_mutex_lock(&data->lock);
-		data->streaming = 0;
-		data->input_pending = data->input_hidden = 0;
+		aiTurnOver(data);
 		char *q = data->queued;                 /* what was typed during it goes now, as one prompt */
 		data->queued = NULL;
 		if (q) {
@@ -11638,8 +11606,7 @@ static void hakoHandleEvent(aiData *data, const char *line) {
 		char *msg = hkExtractJsonString(line, "message");
 		pthread_mutex_lock(&data->lock);
 		aiAddHistory(data, msg ? msg : "Error: unknown");
-		data->streaming = 0;
-		data->input_pending = data->input_hidden = 0;
+		aiTurnOver(data);
 		pthread_mutex_unlock(&data->lock);
 		free(msg);
 
@@ -11683,19 +11650,22 @@ static void hakoHandleEvent(aiData *data, const char *line) {
 				if (*p2 == '"') p2++;
 			}
 		}
-		if (nopt > 0) {
+		pthread_mutex_lock(&data->lock);
+		int stopping = data->stopping;
+		pthread_mutex_unlock(&data->lock);
+		if (nopt > 0 && !stopping) {
 			char qtitle[64];
 			char *qd = q ? hkJsonUnescapeDup(q) : NULL;
 			snprintf(qtitle, sizeof(qtitle), "%s", qd ? qd : "choose");
 			free(qd);
 			editorPopupOpen(qtitle, (const char *const *)opts, nopt, 1, 0);
 			E.popup_choice_id = cid;
-			for (int i = 0; i < nopt; i++) free(opts[i]);
 		} else {
-			/* nothing to pick: unblock hako */
+			/* nothing to pick, or a turn being stopped: unblock hako */
 			char m[64]; snprintf(m, sizeof(m), "{\"type\":\"choice\",\"id\":%ld,\"answer\":\"\"}", cid);
 			hakoSendLine(m);
 		}
+		for (int i = 0; i < nopt; i++) free(opts[i]);
 		free(q);
 
 	} else if (strcmp(type, "tool_request") == 0) {
@@ -11708,6 +11678,12 @@ static void hakoHandleEvent(aiData *data, const char *line) {
 		pthread_mutex_lock(&data->lock);
 		data->perm_pending = 1;
 		data->perm_id      = id;
+		if (data->stopping) {
+			aiApprove(data, "n");
+			pthread_mutex_unlock(&data->lock);
+			free(tool); free(kind); free(subject); free(diff); free(type);
+			return;
+		}
 		snprintf(data->perm_tool,    sizeof(data->perm_tool),    "%s", tool    ? tool    : "tool");
 		snprintf(data->perm_kind,    sizeof(data->perm_kind),    "%s", kind    ? kind    : "read");
 		snprintf(data->perm_subject, sizeof(data->perm_subject), "%s", subject ? subject : "");
@@ -11741,6 +11717,7 @@ static void hakoHandleEvent(aiData *data, const char *line) {
 			strcmp(data->perm_kind, "write") == 0 ? "always write this project" :
 			strcmp(data->perm_kind, "shell") == 0 ? "always run exactly this"   :
 			strcmp(data->perm_kind, "net")   == 0 ? "always fetch from the web" :
+			strcmp(data->perm_kind, "tool")  == 0 ? "always run this tool"      :   /* an MCP server's */
 			                                        "always read this project";
 		snprintf(ask, sizeof(ask), "allow?  [y] once   [n] no   [a] %s", always);
 		aiAddHistory(data, ask);
@@ -11769,7 +11746,7 @@ static void *hakoReaderThread(void *arg) {
 	}
 	free(line);
 	pthread_mutex_lock(&data->lock);
-	data->streaming = 0;
+	aiTurnOver(data);
 	pthread_mutex_unlock(&data->lock);
 	g_hako_reader_running = 0;
 	return NULL;
@@ -12605,19 +12582,7 @@ static int hkRcSet(const char *key, const char *val) {
 		o += (size_t)snprintf(out + o, cap - o, "%s=%s\n", key, val);
 	}
 	free(old);
-	int ok = 0;
-	int fd = open(path, O_RDWR | O_CREAT, 0644);
-	if (fd >= 0) {
-		size_t off = 0;
-		while (off < o) {
-			ssize_t w = write(fd, out + off, o - off);
-			if (w < 0 && errno == EINTR) continue;
-			if (w <= 0) break;
-			off += (size_t)w;
-		}
-		ok = (off == o && ftruncate(fd, (off_t)o) == 0);
-		close(fd);
-	}
+	int ok = hkWriteFile(path, out, (int)o, 1);
 	free(out);
 	return ok;
 }
