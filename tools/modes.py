@@ -5,9 +5,10 @@ custom themes, the start screen, nano and emacs keys, the console (and its
 sandbox on macOS), the code pane's command menu, the terminal theme painting
 no background, what each key mode is known for (12-09), code inside edit, code's edits
 landing in the open buffer, vim's every-pane :qa :wa :wqa, and selections: cut, undone, given
-to a : command, and :s asking at each (12-24). usage: tools/modes.py ./hake [1|2|3]
-(an ASan build makes it a gate; 1 is sections 1 to 7, 2 is 8 to 13, 3 is 14, so all can run at once)"""
-import os, pty, sys, time, select, struct, fcntl, termios, signal, shutil, tempfile, glob
+to a : command, and :s asking at each (12-24), a paste wherever you type, and hako asking while
+you type (12-26). usage: tools/modes.py ./hake [1|2|3|4|5|6]
+(an ASan build makes it a gate; 1 is sections 1 to 7, 2 is 8 to 13, 3 is 14, 4 is 15, 5 is 16 to 18, 6 is 19, so all can run at once)"""
+import os, pty, sys, time, select, struct, fcntl, termios, signal, shutil, tempfile, glob, zlib
 from concurrent.futures import ThreadPoolExecutor
 import pyte
 
@@ -47,6 +48,8 @@ class Run:
         self.pid, self.fd = pid, fd
         fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", ROWS, COLS, 0, 0))
         self.pump(0.8)
+        end = time.time() + 8            # before its first frame the terminal still edits what is typed
+        while not self.raw and time.time() < end: self.pump(0.1)
     def pump(self, secs):
         end = time.time() + secs
         while time.time() < end:
@@ -338,9 +341,9 @@ def second():
     check(r.done() is not None and "LOST" not in proj("a.c"), ":qa! leaves without writing")
 
 # what is asked, the file, the keys, what :wq leaves in it (and in g.txt), what the screen says before.
-# Real Vim 9.1 leaves the same files but for three: it has :sort, its u after gc takes back only the last
-# line asked about, and its n then looks for what :s did.
-ESC, LEFT, RIGHT, DOWN = "\x1b", "\x1b[D", "\x1b[C", "\x1b[B"
+# Real Vim 9.1 leaves the same files but for four: it has :sort, its u after gc takes back only the last
+# line asked about, its n then looks for what :s did, and ctrl-a, ctrl-r and the like do things while typing.
+ESC, LEFT, RIGHT, DOWN, UP = "\x1b", "\x1b[D", "\x1b[C", "\x1b[B", "\x1b[A"
 DEL, HOME_KEY, END_KEY = "\x1b[3~", "\x1b[H", "\x1b[F"
 PASTED = "\x1b[200~PASTED\x1b[201~"
 FOUR, NUM, TWICE = "one\ntwo\nthree\nfour\n", "a1 a2\na3\na4 a5\n", "a a\na a\na a\n"
@@ -368,6 +371,11 @@ EDITS = [
     ("3p puts letters side by side, whole ones", "\u00f1bc\n", ["vly03p"], "\u00f1\u00f1b\u00f1b\u00f1bbc\n"),
     ("Home and End move while typing", "abc\n", ["A", HOME_KEY, "X", END_KEY, "Y", ESC], "XabcY\n"),
     ("Del at the very end takes nothing", "abc\n", ["A", DEL, ESC], "abc\n"),
+    ("Del while typing: . does it again, a backspace is no part of it", "abc\ndef\n", ["i", DEL, "X", ESC, "j0."], "Xbc\nXef\n"),
+    ("Del, a letter and a backspace, then .", "abc\ndef\n", ["i", DEL, "XY\x7f", ESC, "j0."], "Xbc\nXef\n"),
+    ("a control key that means nothing while typing writes nothing", "abc\n",
+     ["i\0\x01\x02\x04\x05\x06\x07\x0b\x0e\x0f\x10\x12\x14\x15\x16\x18\x19\x1c\x1e\x1fX", ESC], "Xabc\n"),
+    ("ctrl-j while typing is a line break", "abc\n", ["aX\nY", ESC, "kx"], "X\nYbc\n"),
     ("r with an accented letter", "abc\n", ["r\u00f1"], "\u00f1bc\n"),
     ("f, ; and t with one", "a\u00f1b\u00f1c\u00f1\n", ["f\u00f1;x", "0t\u00f1x"], "\u00f1bc\u00f1\n"),
     ("t , and ; stop at the start of the letter before", "ni\u00f1, y\u00f1,\n", ["t,x;x"], "ni, y,\n"),
@@ -433,17 +441,241 @@ def edit(row):
 
 def third():
     print("14  a selection: cut and undone, : for its lines; :s asks at each, and letters are whole, in every key mode")
+    table(EDITS)
+
+def table(rows):
     halves = []
     with ThreadPoolExecutor(6) as pool:
-        for good, what, left, half in pool.map(edit, EDITS):
+        for good, what, left, half in pool.map(edit, rows):
             check(good, what)
             if not good: print("\n".join("       " + l.rstrip()[:100] for l in left if l.strip(" ~")))
             if half: halves.append(what)
     check(not halves, "the terminal never gets half a letter, typed ones too %s" % (halves or ""))
 
+def P(text): return "\x1b[200~" + text.replace("\n", "\r") + "\x1b[201~"
+
+# as EDITS. Real Vim 9.1 leaves the same files, but for the : and / lines (it keeps the line break, drawn as ^M)
+TEXT = "one two\nthree\nfour\nfive\n"
+REST = "\nthree\nfour\nfive\n"
+PASTES = [
+    ("in normal mode behind the cursor, which ends on its last letter", TEXT, ["ll", P("XY"), "x"], "oneX two" + REST),
+    ("before it in the first column", TEXT, [P("XY"), "iZ", ESC], "XZYone two" + REST),
+    ("two lines: the rest of yours behind them, the cursor on the last", TEXT, ["ll", P("XY\nZ"), "x"], "oneXY\n two" + REST),
+    ("at the end of a line", TEXT, ["$", P("XY\nZ")], "one twoXY\nZ" + REST),
+    ("one u takes it back", TEXT, ["ll", P("XY\nZ"), "u"], TEXT),
+    (". does it again", TEXT, ["ll", P("XY"), "jj."], "oneXY two\nthree\nfourXY\nfive\n"),
+    ("in place of a selection, which p has then", TEXT, ["lvll", P("XY"), "p"], "oXYne two" + REST),
+    ("of one over two lines", TEXT, ["lvj", P("XY")], "oXYree\nfour\nfive\n"),
+    ("of whole lines", TEXT, ["jV", P("NEW\n")], "one two\nNEW\nfour\nfive\n"),
+    ("of the last one", TEXT, ["GV", P("XY")], "one two\nthree\nfour\nXY\n"),
+    ("of all of them", TEXT, ["ggVG", P("XY")], "XY\n"),
+    ("one u for both", TEXT, ["jV", P("XY"), "u"], TEXT),
+    ("while typing it is typing, one u for all", TEXT, ["llihey ", P("XY"), " you", ESC, "u"], TEXT),
+    ("no indent is added to its lines", "  one\n", ["A ", P("a\n  b\nc"), "Z", ESC], "  one a\n  b\ncZ\n"),
+    (". after typing with a paste in it", TEXT, ["a", P("(x"), "y", P("z)"), ESC, "j0."], "o(xyz)ne two\nt(xyz)hree\nfour\nfive\n"),
+    ("on the : line", TEXT, [":s/", P("two"), "/2/\r"], "one 2" + REST),
+    ("there it runs nothing, two lines neither", TEXT, [":", P("d\nd\n")], TEXT, None, ":d"),
+    ("a long one there", TEXT, [":s/two/", P("z" * 700), "/\r"], "one " + "z" * 700 + REST),
+    ("on the / line", TEXT, ["/", P("four\n"), "\r", "x"], "one two\nthree\nour\nfive\n"),
+    ("r takes its first letter, a whole one", TEXT, ["r", P("\u00f1XY")], "\u00f1ne two" + REST),
+    ("so does f", TEXT, ["f", P("two"), "x"], "one wo" + REST),
+    ("behind d it ends the d and goes nowhere", TEXT, ["d", P("XY"), "x"], "ne two" + REST),
+    ("behind g too", TEXT, ["g", P("XY"), "x"], "ne two" + REST),
+    ("a macro keeps it", TEXT, ["qaA", P("XY"), ESC, "jq", "@a"], "one twoXY\nthreeXY\nfour\nfive\n"),
+    ("in an empty file", "", [P("XY\nZ")], "XY\nZ\n"),
+    ("tabs and accented letters", "one\n", ["i", P("\ta\u00f1o"), ESC], "\ta\u00f1oone\n"),
+    ("a menu takes none of it, nor does the file behind", TEXT, [":help\r", P("XY"), "q"], TEXT),
+    ("esc and a paste at once", TEXT, ["lli", "\x1b" + P("XY")], "onXYe two" + REST),
+    ("esc and an arrow at once", TEXT, ["iXY", "\x1b" + DOWN, "x"], "XYone two\ntree\nfour\nfive\n"),
+    ("the end of a paste alone is no key", TEXT, ["\x1b[201~", "x"], "ne two" + REST),
+    ("esc leaves the cursor on the last letter typed", TEXT, ["lliXY", ESC, "x"], "onXe two" + REST),
+    (". and its own backspace take an accented letter whole", TEXT, ["i\u00f1\u00e9\x7fx", ESC, "j0."], "\u00f1xone two\n\u00f1xthree\nfour\nfive\n"),
+    ("dd and p keep a form feed", "a\x0cb\nc\n", ["ddp"], "c\na\x0cb\n"),
+    ("nano: where you type, and typing goes on behind it", TEXT, [RIGHT, P("X\nY"), "z"], "oX\nYzne two" + REST),
+    ("nano: M-U takes it back alone", TEXT, [RIGHT, "a", P("X\nY"), ESC + "u"], "oane two" + REST),
+    ("nano, ^W: its first line", TEXT, ["\x17", P("four\n"), "\r", "X"], "one two\nthree\nXfour\nfive\n"),
+    ("nano, ^X: it answers nothing", TEXT, ["a", "\x18", P("n\n"), "\x03"], "aone two" + REST),
+    ("emacs: where you type, and typing goes on behind it", TEXT, [RIGHT, P("X\nY"), "z"], "oX\nYzne two" + REST),
+    ("emacs: C-/ takes it back alone", TEXT, [RIGHT, "a", P("X\nY"), "\x1f"], "oane two" + REST),
+    ("emacs: right behind an esc too", TEXT, [ESC, P("XY")], "XYone two" + REST),
+    ("emacs, C-s: its first line", TEXT, ["\x13", P("four\n"), "\r", "X"], "one two\nthree\nXfour\nfive\n"),
+    ("emacs: a keyboard macro keeps it", TEXT, ["\x18(", P("XY"), "\x18)", "\x18e"], "XYXYone two" + REST),
+]
+
+def gone():
+    print("19  hako is not there, ended, or does not listen: the editor goes on")
+    fresh()
+    open(os.path.join(PROJ, "k.c"), "w").write("int other;\n")
+    # beside hake a hako that ends at once, and on the PATH a curl that installs the stand-in: no real one can be reached
+    binary, tools = with_fake_hako(), os.path.join(WORK, "tools")
+    here, standin = os.path.dirname(binary), os.path.join(WORK, "standin")
+    os.makedirs(tools, exist_ok=True)
+    os.replace(os.path.join(here, "hako"), standin)
+    for path, text in ((os.path.join(here, "hako"), "exit 0\n"),
+                       (os.path.join(tools, "curl"), "echo '/bin/cp %s %s; echo it is there now'\n" % (standin, os.path.join(here, "hako")))):
+        open(path, "w").write("#!/bin/sh\n" + text)
+        os.chmod(path, 0o755)
+    for name, real in (("sh", "/bin/sh"), ("python3", sys.executable)):
+        if not os.path.exists(os.path.join(tools, name)): os.symlink(real, os.path.join(tools, name))
+    r = Run("k.c", binary=binary, env_extra={"PATH": tools})
+    r.keys("\x1d")
+    r.keys("\x7f:help\r"); r.keys("i:help\r")
+    r.keys("\x1diTYPED_ON \x1b")
+    check("TYPED_ON int other;" in r.text(), "a command in code's line with no hako there: you can go on typing in the file", r)
+    r.keys("\x1d\x7f:install-agent\r")
+    check(r.wait_for("agent connected."), ":install-agent, typed where the pane tells you to, installs it", r)
+    r.keys("ihello\x1b\r")
+    check(r.wait_for("BIGREPLY_OK"), "and the next line has its answer", r)
+    r.keys("iDIE_NOW\x1b\r")
+    check(r.wait_for("code has ended"), "a hako that ends on its own says so", r)
+    r.keys("iQUEUED_LINE\x1b\r")
+    check(r.wait_for("QUEUED_SENT"), "and the next line starts it again, and is answered", r)
+    r.keys("iDEAFTURN\x1b\r"); r.wait_for("DEAF_NOW")
+    text = "".join("line %d of what is said\n" % i for i in range(4000))
+    r.keys("i")
+    os.write(r.fd, b"\x1b[200~")
+    for i in range(0, len(text), 1000): os.write(r.fd, text[i:i + 1000].encode()); r.pump(0)
+    os.write(r.fd, b"\x1b[201~")
+    r.wait_for("line 3999")
+    r.keys("\x14ON_WE_GO", 0)
+    check(r.wait_for("> ON_WE_GO"), "a long paste sent into a turn whose hako is not listening does not hold the editor", r)
+    open(os.path.join(PROJ, "LISTEN"), "w").close()
+    check(r.wait_for("HEARD steer %d" % len(text), 6) and "%08x" % zlib.crc32(text.encode()) in r.text(), "and all of it comes through", r)
+    r.keys("\x7f" * 8 + "TWOASKS\x1b\r"); r.wait_for("ASKED_1"); r.pump(0.6)
+    r.keys(":auto\r")
+    check(r.wait_for("ASKED_2"), ":auto, at a question, is a yes to it", r)
+    r.pump(0.6); r.keys("y")
+    check(r.wait_for("ASKS stop=0 no=0:"), "and hako has both answers", r)
+    r.keys("\x1d:qa!\r"); check(r.done() == 0, "it leaves", r)
+
+def fifth():
+    console(); line(); asks()
+
+def sixth():
+    gone()
+
+def pastes():
+    print("15  a paste goes where you are typing")
+    table(PASTES)
+    fresh()
+    open(os.path.join(PROJ, "p.txt"), "w").write("end\n")
+    r = Run("p.txt")
+    def put(text):                                   # a terminal takes a big one piece by piece
+        for i in range(0, len(text), 900): os.write(r.fd, text[i:i + 900].encode())
+    r.keys("i"); put("\x1b[200~AB"); r.pump(0.7); put("CD\r\x1b[201~"); r.pump(0.3)
+    check(r.screen.display[0].startswith("ABCD ") and r.screen.display[1].startswith("end "), "one that stops half way (a slow line) stays one paste", r)
+    long, many = "x1 " * 20000, "\n".join("line %d of a long one, as code has" % i for i in range(3000))
+    t = time.time(); put(P(long + "\n" + many + "\n")); r.keys(ESC); r.keys(":wq\r"); r.done(20); t = time.time() - t
+    check(proj("p.txt") == "ABCD\n" + long + "\n" + many + "\nend\n", "160 KB: all of it is there", r)
+    check(t < 8, "60 KB on one line in a moment, not half a minute (%.1fs)" % t)
+
+def console():
+    print("16  a paste in the console")
+    fresh(); os.makedirs(os.path.join(PROJ, "sub"))
+    r = Run("c.txt"); r.keys(":console\r")
+    os.write(r.fd, P("echo one-$((1+1))\necho two-$((2+2))\n").encode()); r.pump(0.6)
+    check("echo one-$((1+1))\u21b5echo two-$((2+2))" in r.text() and "one-2" not in r.text(), "two lines stand there as pasted, and nothing runs", r)
+    r.keys("\r")
+    check(r.wait_for("two-4") and "one-2" in r.text() and "> echo two" in r.text(), "enter runs both", r)
+    os.write(r.fd, P("cd sub\npwd\n").encode()); r.keys("\r"); r.wait_for("/sub")
+    r.keys("clear\r"); r.keys("pwd\r")
+    check(r.wait_for("/sub"), "a cd among them holds, for the lines after it and the next command", r)
+    os.write(r.fd, P("cd /tmp && echo in-$PWD").encode()); r.keys("\r")
+    check(r.wait_for("in-/tmp") or r.wait_for("in-/private/tmp", 1), "cd a && b runs as in a shell", r)
+    os.write(r.fd, P("w" * 150 + "END").encode()); r.pump(0.4)
+    check("wEND" in r.text(), "a line longer than the window shows where the cursor is", r)
+    r.keys("\x15"); [os.write(r.fd, x.encode()) for x in ("\x1b[200~" + "echo " + "y" * 4000, "y" * 5000 + "\x1b[201~")]; r.pump(0.5)
+    check("do not fit" in r.text() and "yyy" not in r.text(), "one too long for it is not cut: it says so", r)
+    r.keys("exit\r"); r.keys(":run ")
+    os.write(r.fd, P(": " + "x" * 700 + "; echo ran >> runs; echo RAN_$((40+2))").encode()); r.keys("\r")
+    ran = r.wait_for("RAN_42"); r.keys("\x17wr"); r.pump(0.5)
+    check(ran and proj("runs") == "ran\nran\n", "a long one for :run is run whole, and by r again", r)
+    r.keys("\x17w:qa!\r"); r.done()
+
+def in_code():
+    fresh(); open(os.path.join(PROJ, "k.c"), "w").write("int other;\n")
+    r = Run("k.c", binary=with_fake_hako())
+    r.keys("\x1d"); r.wait_for("BIGLINE_OK"); r.keys("\x7f"); r.keys(ESC)      # and without the place in the file it brings along
+    return r
+
+def line():
+    print("17  a paste in code's line")
+    r = in_code()
+    def put(text):
+        for i in range(0, len(text), 900): os.write(r.fd, text[i:i + 900].encode())
+    def got(text): return r.wait_for("GOT %d %08x" % (len(text), zlib.crc32(text.encode())), 6)
+    text = "PASTECHECK a\n\tb \u00f1\n\n(c)\n"
+    os.write(r.fd, P(text).encode()); r.pump(0.4)
+    check("PASTECHECK a" in r.text() and proj("k.c") == "int other;\n", "from its normal mode too it goes into the line", r)
+    r.keys(ESC); r.keys("\r")
+    check(got(text), "and is sent whole, lines and tabs as they were", r)
+    text = "PASTECHECK " + "\n".join("line %d \u00e9" % i for i in range(9000))
+    r.keys("i"); put(P(text)); r.keys(ESC); r.keys("\r")
+    check(got(text), "120 KB as well", r)
+    r.keys("i"); os.write(r.fd, P("\n".join("ROW%d" % i for i in range(9))).encode()); r.keys(8 * [UP], 0.02)
+    y = r.screen.cursor.y
+    check("ROW0" in r.screen.display[y], "more lines than show: the cursor's one is among them", r)
+    r.keys(8 * [DOWN], 0.02); r.keys("\x7f" * 44, 0.005)
+    x = r.screen.cursor.x; r.keys("\u00f1\u00e9\u00f1")
+    check(r.screen.cursor.x == x + 3, "the cursor stands behind an accented letter, not a byte further for each", r)
+    r.keys("\x7f" * 3 + ":login openai\r", 0.02); r.wait_for("paste API key")
+    os.write(r.fd, P("sk-FAKE-rei\nnot this\n").encode()); r.pump(0.4)
+    check("*" * 11 in r.text() and "sk-FAKE" not in r.text() and "not this" not in r.text(), "a key for :login: its first line, never shown", r)
+    r.keys("\r")
+    check(r.wait_for("ANSWER_OK"), "and that is what hako gets", r)
+    r.keys("iLONGTURN go"); r.keys(ESC); r.keys("\r"); r.pump(0.4)
+    r.keys("i"); put(P("z" * 12000 + " STEER_END")); r.keys("\x14")
+    check(r.wait_for("STEER_END") and r.wait_for("LONG_DONE"), "ctrl-t sends all of a long one into the turn", r)
+    r.keys("\x7f" * 3 + "LONGTURN two"); r.keys(ESC); r.keys("\r"); r.keys("\x1d")
+    r.keys(":run echo k.c:1:1: error: WRONG\r"); r.wait_for(" k.c:1:1: error"); r.keys("\x17w")
+    if "code: ready" in r.text(): r.keys("\x17w")
+    r.keys("a")
+    waits = r.wait_for("queued for when")
+    r.keys("\x17r"); r.keys("igo on\x14")
+    check(waits and r.wait_for("BIGREPLY_OK"), "a on an error of the runner's, while code is busy, waits for its turn", r)
+    r.keys(ESC); r.keys("\x1d"); r.keys(":qa!\r"); r.done()
+
+def asks():
+    print("18  hako asks while you are typing")
+    r = in_code()
+    def send(text): r.keys("i" + text, 0.02); r.keys(ESC); r.keys("\r")
+    def said(s): return r.wait_for(s, 1.5)
+    send("MCPASK"); r.wait_for("allow?"); r.pump(0.6)
+    r.keys("i"); r.keys("any way, yes no", 0.03)
+    check(not said("MCPASK answer") and "any way, yes no" in r.text(), "the letters of a message answer no allow?, and none is lost", r)
+    r.keys(ESC)
+    check(not said("MCPASK answer") and "any way, yes no" in r.text(), "nor does the esc that ends it", r)
+    r.keys("y")
+    check(said("MCPASK answer=y") and "any way, yes no" in r.text(), "then y does, and the message still stands there", r)
+    r.keys("i" + "\x7f" * 15, 0.02); r.keys(ESC); r.keys(":clear\r")
+    for i in range(5):                               # it says something when the letter got there in time
+        r.keys("iMCPASK", 0.02); r.keys(ESC); t = time.time(); os.write(r.fd, b"\r")
+        while "allow?" not in r.text() and time.time() < t + 4: r.pump(0.01)
+        os.write(r.fd, b"a"); quick = time.time() - t < 0.4
+        r.pump(0.9); early = "answer=a" in r.text()
+        if not early: r.keys("n"); r.wait_for("answer=n")
+        r.keys(":clear\r")
+        if quick: break
+    check(quick and not early, "one in its first half second counts for nothing", r)
+    send("PICKASK"); r.wait_for("which one?"); r.pump(0.6)
+    r.keys("i"); r.keys("just quit it", 0.03); r.keys("\r")
+    check(not said("ASKS") and "which one?" in r.text() and "just quit it" in r.text(), "a question with rows: letters and enter are the message's", r)
+    r.keys([DOWN], 0.05); r.keys("\r")
+    check(said("ASKS stop=0 no=0: 2"), "an arrow and enter pick", r)
+    r.keys("\x7f" * 13, 0.02); r.keys(ESC); r.keys(":clear\r")
+    send("PICKASK"); r.keys("\x1d"); r.pump(0.4)
+    check("which one?" not in r.text() and "code asks: ctrl-] answers" in r.text() or r.wait_for("code asks: ctrl-] answers", 6), "in a file it waits, and the message line says so", r)
+    r.keys("ijk q"); r.keys("\r"); r.keys(ESC); r.keys(":w\r")
+    check(proj("k.c") == "jk q\nint other;\n" and "ASKS" not in r.text(), "what you type there is the file's %r" % proj("k.c"), r)
+    r.keys("\x1d")
+    check(r.wait_for("which one?"), "ctrl-] and it is there", r)
+    r.keys("j"); r.keys("\r")
+    check(said("ASKS stop=0 no=0: 2"), "with j and enter as before", r)
+    r.keys("\x1d"); r.keys(":qa!\r"); r.done()
+
 def main():
     part = sys.argv[2] if len(sys.argv) > 2 else ""
-    for n, run in (("1", first), ("2", second), ("3", third)):
+    for n, run in (("1", first), ("2", second), ("3", third), ("4", pastes), ("5", fifth), ("6", sixth)):
         if part in ("", n): run()
     reports = [p for p in glob.glob(SANLOG + "*") if os.path.getsize(p)]
     for p in reports: print(open(p).read()[:3000])

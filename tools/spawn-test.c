@@ -8,8 +8,9 @@
  * entry point renamed and calls the spawn code directly, no terminal.
  *
  * This binary is its own stand-in hako: run with --pipe it says init, answers
- * each prompt with "echo: <text>" and a done, and leaves on quit. The test
- * copies itself beside itself as hako (hako.exe), where hake looks first.
+ * each prompt with "echo: <text>" and a done, and leaves on quit (or on DIE;
+ * at DEAF it says a lot before it reads the next line). The test copies itself
+ * beside itself as hako (hako.exe), where hake looks first.
  */
 #include "../hake.c"
 #undef main
@@ -40,6 +41,15 @@ static int fake_hako(void) {
 	printf("{\"type\":\"init\",\"provider\":\"fake\",\"model\":\"stand-in\"}\n");
 	while (fgets(line, sizeof line, stdin)) {
 		if (strstr(line, "\"type\":\"quit\"")) return 0;
+		if (strstr(line, "\"DIE\"")) return 0;
+		if (strstr(line, "\"DEAF\"")) {
+			int n = 0;
+			nap_ms(1000);
+			for (int i = 0; i < 200; i++) printf("{\"type\":\"tool_start\",\"display\":\"step\",\"pad\":\"%01000d\"}\n", i);
+			for (int c; (c = getchar()) != EOF && c != '\n'; ) n++;
+			printf("{\"type\":\"message\",\"role\":\"ai\",\"text\":\"heard %d\"}\n{\"type\":\"done\"}\n", n);
+			continue;
+		}
 		char *text = hkExtractJsonString(line, "text");
 		if (strstr(line, "\"type\":\"prompt\"") && text) {
 			printf("{\"type\":\"message\",\"role\":\"ai\",\"text\":\"echo: %s\"}\n", text);
@@ -84,6 +94,12 @@ static int history_has(aiData *d, const char *needle) {
 	return hit;
 }
 
+static int said(aiData *d, const char *needle, double secs) {      /* in the pane, within so long */
+	double end = now_s() + secs;
+	while (!history_has(d, needle) && now_s() < end) nap_ms(20);
+	return history_has(d, needle);
+}
+
 static int lines_have(runnerData *r, const char *needle) {
 	int hit = 0;
 	pthread_mutex_lock(&r->lock);
@@ -107,6 +123,9 @@ static int runner_wait(runnerData *r, double secs) {
 
 int main(int argc, char **argv) {
 	if (argc > 1 && !strcmp(argv[1], "--pipe")) return fake_hako();
+#ifndef _WIN32
+	signal(SIGPIPE, SIG_IGN);        /* as hake's own main: a hako may be gone when a line goes out */
+#endif
 
 	/* the stand-in hako beside this binary */
 	char self[PATH_MAX], fake[PATH_MAX];
@@ -147,12 +166,27 @@ int main(int argc, char **argv) {
 	ck(rc == 0, "the code pane starts hako --pipe (was -2 on Windows: \"no agent\")");
 	if (rc == 0) {
 		hakoSendLine("{\"type\":\"prompt\",\"text\":\"hi there\"}");
-		double end = now_s() + 10;
-		while (!history_has(&d, "echo: hi there") && now_s() < end) nap_ms(20);
-		ck(history_has(&d, "echo: hi there"), "and a prompt sent down the pipe is answered in the pane");
+		ck(said(&d, "echo: hi there", 10), "and a prompt sent down the pipe is answered in the pane");
+
+		char *big = malloc(200001), heard[32];
+		memset(big, 'x', 200000);
+		big[200000] = '\0';
+		snprintf(heard, sizeof heard, "heard %d", 200000 + (int)strlen("{\"type\":\"steer\",\"text\":\"\"}"));
+		hakoSendLine("{\"type\":\"prompt\",\"text\":\"DEAF\"}");
 		double t0 = now_s();
+		int sent = hakoSendText("steer", "text", big);
+		ck(sent && now_s() - t0 < 0.5, "a long line to a hako that is not reading holds nobody up");
+		ck(said(&d, heard, 10), "and all of it arrives");
+		free(big);
+
+		hakoSendLine("{\"type\":\"prompt\",\"text\":\"DIE\"}");
+		ck(said(&d, "code has ended", 10), "a hako that ends on its own is said to have");
+		aiSend(&d, strdup("again"));
+		ck(said(&d, "echo: again", 10), "and the next line starts it again, and is answered");
+
+		t0 = now_s();
 		hakoShutdown();
-		ck(now_s() - t0 < 3 && !g_hako_reader_valid && !g_hako_fp_read && g_hako_fd_write < 0,
+		ck(now_s() - t0 < 3 && !g_hako_reader_valid && !g_hako_fp_read && !g_hako_out,
 		   "and it quits on the quit line, its reader joined, nothing left open");
 	}
 
