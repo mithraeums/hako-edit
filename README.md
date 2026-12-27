@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/mithraeums/hako-edit/releases"><img src="https://img.shields.io/badge/version-v0.2.4-ece7da?style=flat-square&labelColor=14130f" alt="v0.2.4"/></a>
+  <a href="https://github.com/mithraeums/hako-edit/releases"><img src="https://img.shields.io/badge/version-v0.2.5-ece7da?style=flat-square&labelColor=14130f" alt="v0.2.5"/></a>
   <img src="https://img.shields.io/badge/license-GPL--3.0-ece7da?style=flat-square&labelColor=14130f" alt="GPL-3.0"/>
   <img src="https://img.shields.io/badge/C99-single%20file-ece7da?style=flat-square&labelColor=14130f" alt="C99 single file"/>
   <img src="https://img.shields.io/badge/themes-20-ece7da?style=flat-square&labelColor=14130f" alt="20 themes"/>
@@ -55,7 +55,7 @@
 - **Modal Editing**: vim keys by default (normal, insert, visual, visual-line); emacs or nano keys with `--emacs` / `--nano` or `edit.keys=` in the rc
 - **Each mode's own habits**: vim's macros (`qa` … `@a`), `f`/`t` with `;`, `gcc`, `zz`, `>>`; emacs's kill ring (`M-y`), `C-x C-x`, `M-u`, `C-t`, `C-l`, keyboard macros; nano's `M-3`, `M-}`, `^Q`, `M-D`, `M-:` macros. Wherever you come from, the keys you reach for do what you expect
 - **Barebones by default**: one window looks like vim (`~` rows, a ruler on the last line, no status bar, no line numbers); bars and titles appear with a second pane
-- **Full Motion Set**: counts, named registers, text objects (`diw`, `ci"`, `da(`), `f`/`t` and `df)`, marks, jumplist, dot-repeat, macros, `:s/` substitution (with `c` it asks at each), bracket match
+- **Motions and commands**: counts, named registers, text objects (`diw`, `ci"`, `da(`), `f`/`t` and `df)`, marks, jumplist, dot-repeat, macros, `:s/` substitution (with `c` it asks at each), bracket match
 - **Multi-Pane Support**: Split horizontally and vertically, resize with `Ctrl-W +/-/</>`, jump with `Ctrl-W 1-9`; with more than one pane each gets a title bar (`pane_titles=0` turns it off)
 - **File Explorer**: 箱 Kami - directory navigation, hidden-file toggle, dirs-first sort
 - **Code inside edit**: [hako-code](https://github.com/mithraeums/hako-code) in a split pane, over its `--pipe` protocol. `ctrl-]` in any key mode goes there with your selection (or the file and line you are on) and back again. Local hako models (`hako-sho` 3B / `hako-koi` 7B) or any of its 14 cloud providers; its tools, approvals, pickers and sessions, rendered by the editor. A file code edits changes in front of you as it writes, merged with what you are typing elsewhere in it
@@ -63,7 +63,7 @@
 - **Syntax Highlighting**: 45 file types; markdown done properly (headings, emphasis, code spans and fenced blocks in their own language, lists and task boxes, links, quotes, tables, front matter); multi-line strings and comments, escapes and numbers in every language
 - **Undo/Redo**: with vim keys one `u` takes back a command and all you typed with it, blocks by time with the other two; configurable depth
 - **Visual Selection**: character and line modes with yank/delete/change, and `:` for its lines: write them to a file of their own, replace in them, delete them
-- **Clipboard**: bracketed paste, system clipboard via `Ctrl-C`/`Ctrl-V`
+- **Paste**: goes where you are typing, in every key mode: the file, the `:` line, a search, code's line, the console. Whole however long, one `u` takes it back, and nothing in it runs before you press enter. With vim keys `Ctrl-C` and `Ctrl-V` reach the system clipboard too
 - **Fast Search**: incremental with `n`/`N`, all matches highlighted
 - **Console**: `:console` opens a shell line under the runner pane, in the project dir; `console_sandbox=1` runs it under `sandbox-exec` (macOS) or `bwrap` (Linux), writes only to the project and `$TMPDIR`, no network
 - **Runner**: `:build` / `:test` / `:run` stream into a bottom pane while you edit; `]e`/`[e` jump to `file:line` errors; `a` hands the error to code. `:!<cmd>` for quick one-shots
@@ -136,8 +136,8 @@ make
 ```
 
 Notes:
-- AI panel needs `curl` for HTTPS requests; `apk add curl` is required before using code.
-- Narrow screens auto-stack the AI panel below the editor instead of squeezing horizontally.
+- The code pane needs `curl` for HTTPS requests; `apk add curl` is required before using it.
+- Narrow screens auto-stack the code pane below the editor instead of squeezing horizontally.
 - iSh runs single-threaded under emulation; expect slower stream rendering.
 
 <p align="center"><sub><b>—— III ——</b></sub></p>
@@ -270,10 +270,11 @@ every pane, `:` command, the explorer, runner, console and code work in all thre
 ### Console
 
 `:console` (or `:term`) opens a shell line under the runner's output, in the project dir. `enter` runs the line,
-`up`/`down` walk its history, `ctrl-c` stops a command, `cd` moves it, `clear` and `exit` do what they say, `esc` goes
-back to the file. With `console_sandbox=1` in your own rc (a project's rc may not set it) every line runs under
-`sandbox-exec` on macOS or `bwrap` on Linux: writes only to the project and `$TMPDIR`, no network; with neither, it
-refuses rather than running unsandboxed.
+a paste stands there first, its line breaks as `↵`, and one `enter` runs all of it. `up`/`down` walk its history,
+`ctrl-c` stops a command, `cd` moves it, `clear` and `exit` do what they say, `esc` goes back to the file. With
+`console_sandbox=1` in your own rc (a project's rc may not set it) every line runs under `sandbox-exec` on macOS or
+`bwrap` on Linux: writes only to the project and `$TMPDIR`, no network; with neither, it refuses rather than running
+unsandboxed.
 
 ### Runner (bottom pane)
 
@@ -325,12 +326,14 @@ code's file, `:w!` keeps yours.
 |Command           |Action                                                        |
 |------------------|--------------------------------------------------------------|
 |`:auto` / `:noauto`|Skip / restore per-tool permission prompts for the session   |
-|`:install-agent`  |Install the hako agent in place when none is found, then connect|
+|`:install-agent`  |Install the hako agent in place when none is found, then connect (code's input takes it too)|
 |`:update-agent`   |Self-update the agent (`hako --update`) and relaunch it        |
 |`:clear`          |Wipe visible history · `:w` saves the chat to `ai_chat.txt`   |
 
 When the agent asks to write a file or run a command, the pane prompts inline:
-`● write_file  foo.c` then `[y] once  [n] no  [a] always`. `:auto` skips the prompts.
+`● write_file  foo.c` then `[y] once  [n] no  [a] always`. `:auto` skips the prompts. While you are
+writing a message there your letters are the message's: `esc`, then `y`, `n` or `a`. While you are in a
+file the message line says `code asks: ctrl-] answers`.
 
 ### Agent commands (inside the prompt, forwarded to hako)
 
@@ -399,14 +402,12 @@ hake colors 45 file types (`hake --hl-dump <file>` shows what it sees):
 
 ## Change Log
 
-### Latest: v0.2.4
-- **`ctrl-c` stops code.** In every key mode, while it runs a command, writes a reply or waits for your answer. What it said stays, and a line you queued goes next.
-- **A selection, as in Vim.** With vim keys one `u` brings back what `d`, `x` or `c` took from it, and `:` takes a command for its lines: `:w NAME` writes them to a file of their own, `:s/a/b/g` replaces in them, `:d` deletes them.
-- **`:%s/a/b/gc` asks at each.** `y`, `n`, `a` for all the rest, `q` to stop, in every key mode.
-- **Every letter, everywhere.** Accented letters, and any other past ASCII, can be typed with nano and emacs keys too, and into the `:` line, a search and a replace.
-- **A long chat goes on.** Past a thousand rows the code pane showed nothing new, not even the question waiting for your `y`.
-- **Tidier results.** A tool's one-line answer takes one row, not three, and text wraps once, at the pane's width.
-- **Older Macs.** The Mac binary is built for macOS 11 on Apple silicon and 10.15 on Intel.
+### Latest: v0.2.5
+- **A paste goes where you are typing.** In every key mode: into the file, the `:` line, a search, code's line, the console. From a prompt it went into the file behind, and from code's line and the console nowhere.
+- **Whole, at once, and nothing in it runs.** However long it is. It stands there until you press enter, and one `u` takes it back. With vim keys it lands where Vim puts it.
+- **A question waits for you.** The letters of a message you are writing no longer answer hako's `allow?`, and its menus no longer open over the file you are typing in: the message line says code asks.
+- **No hako there, or one that ended.** A command in code's line froze the editor on a computer without hako, `:install-agent` too. It installs it now, and a hako that ended starts again with your next line.
+- **`esc` as in Vim.** The cursor ends on the last letter typed.
 
 Earlier versions, and the full detail → [CHANGELOG.md](./CHANGELOG.md).
 
@@ -424,7 +425,7 @@ Please ensure your code follows the existing style. I realize the single file is
 
 The file is divided into sections marked `/*** name ***/`: includes, defines, structs,
 syntax, terminal, the cell grid, panes, rows, cursor, undo, search, file i/o, drawing, input,
-key modes, popups, explorer, runner, the AI pane, the agent pipe client, init, main. `grep -n '^/\*\*\*' hake.c`
+key modes, popups, explorer, runner, the code pane, the agent pipe client, init, main. `grep -n '^/\*\*\*' hake.c`
 lists them with line numbers.
 
 ### Thank you for your attention.

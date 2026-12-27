@@ -3,6 +3,27 @@
 All notable changes to hako-edit (binary: `hake`). Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 This project follows semver (`v0.x.y` is pre-1.0; expect breaking changes between minor versions).
 
+## [v0.2.5] - 2026-12-27
+
+### changed
+- a question of hako's waits for you: the letters and the enter of a message you are writing in code's line answer nothing, nor does any key in the question's first half second. Leave the line with esc, or empty it, and `y`, `n` and `a` answer; where there are rows to pick from, the arrows and enter do while you type too. In a file it takes none of your keys, and the message line says `code asks: ctrl-] answers`. An `a` in a message said `always`, and a menu opened over the file you were typing in and took the letters
+- with vim keys, esc after typing leaves the cursor on the last letter typed, and `.` ends there too, as in Vim. It stood one further right, so what came next (`p`, `x`, a paste) landed a letter too far
+
+### fixed
+- a paste goes where you are typing, in every key mode: into the file, the `:` line, a search or a replace, the prompts of nano and emacs keys, code's line, the console. From a prompt or a menu it went into the file behind, and from code's line and the console nowhere, while the message line said it was pasted
+- a paste runs nothing: in the `:` line and a search its first line stands there until you press enter, in the console and code's line all of it does. The console shows its line breaks as `↵` and runs them with one enter, a `cd` among them included
+- with vim keys a paste does in normal mode what it does in Vim: behind the cursor, or in place of a selection, the cursor on its last letter. One `u` takes it back, or takes it with what you typed around it; `.` does it again, and a macro keeps it
+- a paste arrives whole, however long, and at once: 64 KB of it was the most, and one long line of 60 KB took twenty seconds. A slow connection may pause inside it
+- on a computer without hako, a command typed in code's line froze hake, with whatever was unsaved in it: `:install-agent` too, which the pane tells you to type there. It installs hako now, and the next line goes to it
+- when hako ends on its own the pane says so, and your next line starts it again. It said `thinking...` from then on
+- `ctrl-t` puts all of a long line into the running turn, where it was cut at 8 KB, and hake never stands still for a hako that is not listening just then
+- `a` on an error in the runner, while code is busy, waits for the turn to end. It said `Sent to code` and was dropped
+- a long command runs whole, from the console, `:run`, and `r` again. It was cut at 511 bytes and the half was run; one that does not fit (8 KB) is refused now, and says so
+- code's line shows the row you are on: with more than five it showed the last ones only. The cursor stands right behind accented letters, where each put it one further, and none is cut at the edge
+- an arrow right behind an esc moves the cursor; it was lost
+- with vim keys, a control key that means nothing while you type writes nothing: `ctrl-a`, `ctrl-e`, `ctrl-v` and the like left their byte in the file, and `ctrl-j` made two lines that acted as one
+- `.` repeats a del you typed as a del, not as a backspace, and after a backspace on an accented letter not half a letter more
+
 ## [v0.2.4] - 2026-12-25
 
 ### added

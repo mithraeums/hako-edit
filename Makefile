@@ -64,7 +64,7 @@ TARGETS = $(BIN)
 endif
 
 PTY  = pty-wide-wrap pty-close-pane pty-hl-test
-PTY2 = pty-smoke-1 pty-smoke-2 pty-smoke-3 pty-modes-1 pty-modes-2 pty-modes-3
+PTY2 = pty-smoke-1 pty-smoke-2 pty-smoke-3 pty-modes-1 pty-modes-2 pty-modes-3 pty-modes-4 pty-modes-5 pty-modes-6
 .PHONY: all bundle clean icons install uninstall smoke test themes-check apart-test spawn-test mac-check asan $(PTY) $(PTY2)
 all: $(TARGETS)
 

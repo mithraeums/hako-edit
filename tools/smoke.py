@@ -307,7 +307,7 @@ def third():
     said = r.wait_for("allow?", 3) and " ".join(" ".join(l[l.rfind("│") + 1:] for l in r.screen.display).replace("·", " ").split())
     check(said and "[a] always run this tool" in said,
           "for an MCP server's tool, always means that tool, and says so", r)
-    r.keys("a")
+    r.pump(0.6); r.keys("a")                                      # not in its first half second
     check(r.wait_for("MCPASK answer=a", 2), "and a answers it", r)
     r.cmd("clear"); ask(r, "PICKASK")
     check(r.wait_for("which one?", 3), "a question waits for a pick", r)
