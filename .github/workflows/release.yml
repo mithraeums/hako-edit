@@ -5,6 +5,10 @@ on:
     tags:
       - "v0.*"
       - "v[1-9]*"
+    # a release's branch is built and tested the same way before it is merged, and publishes nothing:
+    # v0.2.5's tests first met GitHub's ARM machine after the tag
+    branches:
+      - "release-v*"
   workflow_dispatch:
     inputs:
       tag:
@@ -46,12 +50,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # pty smoke test of the editor under ASan+UBSan (save, reload, resize, Rei).
+      # pty smoke test of the editor under ASan+UBSan (save, reload, resize, Rei). The log is shown to
+      # people who are signed in only: what failed goes on the run's page too, which anyone can read
       - name: Test (linux)
         if: matrix.platform == 'linux'
+        shell: bash
         run: |
           sudo apt-get install -y -qq python3-pyte || python3 -m pip install --quiet --break-system-packages pyte
-          make smoke
+          make smoke 2>&1 | tee smoke.log || { grep '^ *FAIL' smoke.log | sed 's/^ */::error::/'; exit 1; }
 
       - name: Build (linux)
         if: matrix.platform == 'linux'
@@ -191,7 +197,7 @@ jobs:
     name: publish release
     needs: [build, build-macos, build-freebsd]
     runs-on: ubuntu-latest
-    if: always() && needs.build.result == 'success' && needs.build-macos.result == 'success'
+    if: always() && !startsWith(github.ref, 'refs/heads/release-v') && needs.build.result == 'success' && needs.build-macos.result == 'success'
     steps:
       - uses: actions/checkout@v4
 
