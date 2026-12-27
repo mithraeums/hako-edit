@@ -63,12 +63,14 @@ class Run:
         for ch in s: os.write(self.fd, ch.encode()); self.pump(gap)
         self.pump(0.3)
     def text(self): return "\n".join(self.screen.display)
-    def wait_for(self, needle, secs=4):
+    def until(self, right, secs=4):
+        """waits for the state, not for a moment: v0.2.5's release stopped at a check that looked once, 0.3 s after the last key"""
         end = time.time() + secs
         while time.time() < end:
-            if needle in self.text(): return True
+            if right(): return True
             self.pump(0.1)
         return False
+    def wait_for(self, needle, secs=4): return self.until(lambda: needle in self.text(), secs)
     def done(self, secs=4):
         end = time.time() + secs
         while time.time() < end:
@@ -613,11 +615,10 @@ def line():
     r.keys("i"); put(P(text)); r.keys(ESC); r.keys("\r")
     check(got(text), "120 KB as well", r)
     r.keys("i"); os.write(r.fd, P("\n".join("ROW%d" % i for i in range(9))).encode()); r.keys(8 * [UP], 0.02)
-    y = r.screen.cursor.y
-    check("ROW0" in r.screen.display[y], "more lines than show: the cursor's one is among them", r)
-    r.keys(8 * [DOWN], 0.02); r.keys("\x7f" * 44, 0.005)
-    x = r.screen.cursor.x; r.keys("\u00f1\u00e9\u00f1")
-    check(r.screen.cursor.x == x + 3, "the cursor stands behind an accented letter, not a byte further for each", r)
+    def row(): return r.screen.display[r.screen.cursor.y]
+    check(r.until(lambda: "ROW0" in row()), "more lines than show: the cursor's one is among them", r)
+    r.keys(8 * [DOWN], 0.02); r.keys("\x7f" * 44, 0.005); r.keys("\u00f1\u00e9\u00f1")
+    check(r.until(lambda: row()[:r.screen.cursor.x].endswith("> \u00f1\u00e9\u00f1")), "the cursor stands behind an accented letter, not a byte further for each (column %d)" % r.screen.cursor.x, r)
     r.keys("\x7f" * 3 + ":login openai\r", 0.02); r.wait_for("paste API key")
     os.write(r.fd, P("sk-FAKE-rei\nnot this\n").encode()); r.pump(0.4)
     check("*" * 11 in r.text() and "sk-FAKE" not in r.text() and "not this" not in r.text(), "a key for :login: its first line, never shown", r)
